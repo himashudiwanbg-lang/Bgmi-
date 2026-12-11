@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { GameType, GamingListing, UserAccountProfile } from '../types/marketplace.ts';
 import { MarketplaceStore } from '../services/marketplaceStore.ts';
+import { SupabaseMarketplaceService } from '../services/supabaseMarketplace.ts';
+import { SupabaseStorageService } from '../services/supabaseStorage.ts';
 import {
   Shield,
   Crosshair,
@@ -17,6 +19,9 @@ import {
   Plus,
   Trash2,
   Sparkles,
+  UploadCloud,
+  Loader2,
+  Clock,
 } from 'lucide-react';
 
 interface SellAccountPageProps {
@@ -67,6 +72,7 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
   const [ffRareBundles, setFfRareBundles] = useState('Sakura Season 1, Hip Hop Season 2');
   const [ffLikes, setFfLikes] = useState(24000);
   const [ffBadges, setFfBadges] = useState('18 Elite Passes Fully Unlocked');
+  const [ffCollections, setFfCollections] = useState('Cobra Gloo Wall, Mythic Emotes, Rare Backpacks');
 
   // Valorant Fields
   const [valLevel, setValLevel] = useState(120);
@@ -76,6 +82,7 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
   const [valVandalSkins, setValVandalSkins] = useState('Kuronami Vandal, Prime, Araxys');
   const [valPhantomSkins, setValPhantomSkins] = useState('Prime 2.0, Oni');
   const [valRadianite, setValRadianite] = useState(160);
+  const [valCollections, setValCollections] = useState('Champions 2021 & 2023 Bundles, Arcane Sheriff');
 
   // Clash of Clans Fields
   const [cocTh, setCocTh] = useState(16);
@@ -85,12 +92,19 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
   const [cocWarden, setCocWarden] = useState(65);
   const [cocRc, setCocRc] = useState(40);
   const [cocGems, setCocGems] = useState(8500);
+  const [cocTroops, setCocTroops] = useState('Max Electro Dragon, Max Root Rider, Max Super Barbarians');
+  const [cocBaseProgress, setCocBaseProgress] = useState('Max Walls Lv17, Max Monolith & Spell Towers');
 
   // COD Mobile Fields
   const [codmLevel, setCodmLevel] = useState(300);
   const [codmRank, setCodmRank] = useState('Legendary Top 5000');
   const [codmMythics, setCodmMythics] = useState('M13 Morningstar MAX');
   const [codmLegendaries, setCodmLegendaries] = useState(6);
+
+  // Screenshots Upload & Storage
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Status & Submit
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -119,6 +133,38 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
 
   const handleRemoveScreenshot = (index: number) => {
     setScreenshots(screenshots.filter((_, i) => i !== index));
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+
+    if (!currentUser) {
+      onOpenAuthModal();
+      return;
+    }
+
+    setIsUploadingImage(true);
+    setUploadError(null);
+
+    const uploadedUrls: string[] = [];
+    try {
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        const res = await SupabaseStorageService.uploadListingImage(file, currentUser.uid);
+        if (res.url) {
+          uploadedUrls.push(res.url);
+        }
+      }
+      setScreenshots((prev) => [...prev, ...uploadedUrls]);
+    } catch (err: any) {
+      setUploadError(err.message || 'Image upload failed. Allowed formats: JPG, PNG, WEBP (Max 5MB).');
+    } finally {
+      setIsUploadingImage(false);
+      if (fileInputRef.current) {
+        fileInputRef.current.value = '';
+      }
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -154,7 +200,7 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
       description: description.trim() || `Verified ${gameNames[selectedGame]} account listed on GAMING STORE.`,
       screenshots: screenshots.length > 0 ? screenshots : ['/src/assets/images/glacier_m416_showcase_1796883012021.jpg'],
       accountAge,
-      status: currentUser.role === 'admin' ? 'approved' : 'pending_approval',
+      status: 'pending_approval',
       isFeatured: false,
       isVerified: currentUser.verified,
       tags: [gameNames[selectedGame], 'Verified ID'],
@@ -191,6 +237,7 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
         rareBundles: ffRareBundles,
         likesCount: Number(ffLikes),
         badges: ffBadges,
+        collections: ffCollections,
       };
     } else if (selectedGame === 'valorant') {
       newListingPayload.valorant = {
@@ -202,6 +249,7 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
         phantomSkins: valPhantomSkins,
         radiaitePoints: Number(valRadianite),
         valorantPoints: 0,
+        collections: valCollections,
       };
     } else if (selectedGame === 'clashofclans') {
       newListingPayload.clash = {
@@ -214,6 +262,8 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
         gems: Number(cocGems),
         nameChangeAvailable: true,
         scIdLinked: true,
+        troopLevels: cocTroops,
+        baseProgress: cocBaseProgress,
       };
     } else if (selectedGame === 'codm') {
       newListingPayload.codm = {
@@ -227,7 +277,7 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
     }
 
     try {
-      const created = await MarketplaceStore.createListing(newListingPayload);
+      const created = await SupabaseMarketplaceService.createListing(newListingPayload);
       setCreatedListing(created);
       onListingCreated(created);
     } catch (err) {
@@ -529,6 +579,16 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
                     className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
                   />
                 </div>
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <label className="block text-slate-400 mb-1">Collections (Gloo Walls, Emotes, Backpacks)</label>
+                  <input
+                    type="text"
+                    value={ffCollections}
+                    onChange={(e) => setFfCollections(e.target.value)}
+                    placeholder="e.g. Cobra Gloo Wall, Pirate Flag Emote, Mythic Backpacks"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                  />
+                </div>
               </div>
             )}
 
@@ -575,12 +635,12 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">Vandal Skins</label>
+                  <label className="block text-slate-400 mb-1">Vandal &amp; Phantom Skins</label>
                   <input
                     type="text"
                     value={valVandalSkins}
                     onChange={(e) => setValVandalSkins(e.target.value)}
-                    placeholder="e.g. Kuronami, Prime, Araxys"
+                    placeholder="e.g. Kuronami, Prime, Araxys, Oni"
                     className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
                   />
                 </div>
@@ -591,6 +651,16 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
                     value={valRadianite}
                     onChange={(e) => setValRadianite(Number(e.target.value))}
                     className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <label className="block text-slate-400 mb-1">Skin Collections &amp; Exclusive Bundles</label>
+                  <input
+                    type="text"
+                    value={valCollections}
+                    onChange={(e) => setValCollections(e.target.value)}
+                    placeholder="e.g. Champions 2021 &amp; 2023, Arcane Bundle, Ignite Fan"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
                   />
                 </div>
               </div>
@@ -647,6 +717,26 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
                     value={cocGems}
                     onChange={(e) => setCocGems(Number(e.target.value))}
                     className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-slate-400 mb-1">Troop Levels &amp; Max Lab Upgrades</label>
+                  <input
+                    type="text"
+                    value={cocTroops}
+                    onChange={(e) => setCocTroops(e.target.value)}
+                    placeholder="e.g. Max Electro Dragon, Max Root Rider, Max Bowlers"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-slate-400 mb-1">Base Progress (Walls, Defenses)</label>
+                  <input
+                    type="text"
+                    value={cocBaseProgress}
+                    onChange={(e) => setCocBaseProgress(e.target.value)}
+                    placeholder="e.g. Max Walls Lv17, Max Monolith &amp; Spell Towers"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
                   />
                 </div>
               </div>
@@ -768,22 +858,71 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
 
           {/* STEP 4: SCREENSHOTS & IMAGE GALLERY */}
           <div className="rounded-2xl border border-slate-800 bg-[#0b0d14] p-5 sm:p-6 space-y-4 text-xs">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-white">
-                Step 4: Account Proof Screenshots
-              </h2>
-              <span className="text-slate-400">{screenshots.length} Images Attached</span>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold uppercase tracking-wider text-white">
+                  Step 4: Account Proof Screenshots
+                </h2>
+                <p className="text-[11px] text-slate-400 mt-0.5">
+                  Upload genuine account screenshots showcasing your inventory, rank, and collection.
+                </p>
+              </div>
+              <span className="text-slate-400 font-mono self-start sm:self-auto">{screenshots.length} Images Attached</span>
             </div>
 
-            {/* Current Screenshots */}
+            {/* Upload Error Banner */}
+            {uploadError && (
+              <div className="rounded-xl border border-rose-900/50 bg-rose-950/40 p-3 text-xs text-rose-300 flex items-start gap-2">
+                <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+                <span>{uploadError}</span>
+              </div>
+            )}
+
+            {/* Real File Upload Zone */}
+            <div className="border border-dashed border-emerald-500/40 rounded-xl bg-emerald-950/10 p-5 text-center">
+              <input
+                type="file"
+                ref={fileInputRef}
+                multiple
+                accept="image/jpeg,image/png,image/webp"
+                onChange={handleFileUpload}
+                className="hidden"
+                id="listing-screenshots-upload"
+              />
+              <label
+                htmlFor="listing-screenshots-upload"
+                className="inline-flex flex-col items-center justify-center cursor-pointer group"
+              >
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 group-hover:bg-emerald-500/20 group-hover:scale-105 transition-all mb-2">
+                  {isUploadingImage ? (
+                    <Loader2 className="h-6 w-6 animate-spin text-emerald-400" />
+                  ) : (
+                    <UploadCloud className="h-6 w-6" />
+                  )}
+                </div>
+                <span className="font-bold text-white text-xs group-hover:text-emerald-400 transition-colors">
+                  {isUploadingImage ? 'Uploading to Supabase Storage...' : 'Click to Upload Account Screenshots'}
+                </span>
+                <span className="text-[11px] text-slate-400 mt-1">
+                  Supports multiple images · PNG, JPG, WEBP (Max 5MB each)
+                </span>
+              </label>
+            </div>
+
+            {/* Current Screenshots Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {screenshots.map((s, idx) => (
                 <div key={idx} className="relative aspect-[16/10] rounded-xl overflow-hidden border border-slate-700 group bg-black">
                   <img src={s} alt={`Proof ${idx + 1}`} className="h-full w-full object-cover" />
+                  {idx === 0 && (
+                    <span className="absolute bottom-1.5 left-1.5 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[9px] font-black text-black">
+                      ★ COVER
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => handleRemoveScreenshot(idx)}
-                    className="absolute top-1.5 right-1.5 rounded-full bg-rose-600/90 p-1 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="absolute top-1.5 right-1.5 rounded-full bg-rose-600/90 p-1 text-white opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer"
                     title="Remove"
                   >
                     <Trash2 className="h-3 w-3" />
@@ -794,14 +933,14 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
 
             {/* Quick Presets Picker */}
             <div className="pt-2 border-t border-slate-800/80 space-y-2">
-              <span className="text-slate-400 font-semibold block">Select High-Res Gaming Proof Renders:</span>
+              <span className="text-slate-400 font-semibold block">Or select High-Res Gaming Proof Renders for Testing:</span>
               <div className="flex flex-wrap gap-2">
                 {availablePresets.map((p, i) => (
                   <button
                     key={i}
                     type="button"
                     onClick={() => handleAddPreset(p.url)}
-                    className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:border-emerald-500 hover:text-white transition-colors"
+                    className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300 hover:border-emerald-500 hover:text-white transition-colors cursor-pointer"
                   >
                     <Plus className="h-3 w-3 text-emerald-400" />
                     <span>{p.label}</span>
@@ -822,10 +961,15 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
               <button
                 type="button"
                 onClick={handleAddCustomUrl}
-                className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 cursor-pointer"
               >
                 Attach
               </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 text-[10px] text-slate-500 pt-1">
+              <Shield className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Storage Security: Images stored in private user folder. Executable files strictly blocked.</span>
             </div>
           </div>
 

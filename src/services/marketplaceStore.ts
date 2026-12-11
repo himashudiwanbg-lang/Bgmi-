@@ -575,6 +575,13 @@ export class MarketplaceStore {
     return newListing;
   }
 
+  static createListingWithCustomId(listing: GamingListing): GamingListing {
+    const current = getLocal<GamingListing[]>(KEYS.LISTINGS, SEED_LISTINGS);
+    const filtered = current.filter((l) => l.id !== listing.id);
+    setLocal(KEYS.LISTINGS, [listing, ...filtered]);
+    return listing;
+  }
+
   static async updateListing(
     id: string,
     updates: Partial<GamingListing>,

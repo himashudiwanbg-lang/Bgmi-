@@ -37,6 +37,7 @@ export interface FreeFireAttributes {
   rareBundles: string;
   likesCount: number;
   badges: string;
+  collections?: string;
 }
 
 export interface ValorantAttributes {
@@ -48,6 +49,7 @@ export interface ValorantAttributes {
   phantomSkins: string;
   radiaitePoints: number;
   valorantPoints: number;
+  collections?: string;
 }
 
 export interface ClashAttributes {
@@ -60,6 +62,8 @@ export interface ClashAttributes {
   gems: number;
   nameChangeAvailable: boolean;
   scIdLinked: boolean;
+  troopLevels?: string;
+  baseProgress?: string;
 }
 
 export interface CodmAttributes {
@@ -256,4 +260,5 @@ export interface MultiGameFilterState {
   status: 'all' | 'approved' | 'sold';
   sortBy: 'featured' | 'price-asc' | 'price-desc' | 'level-desc' | 'recent';
   sellerFilter?: string;
+  rareSkin?: string;
 }

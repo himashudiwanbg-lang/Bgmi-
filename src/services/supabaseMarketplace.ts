@@ -77,77 +77,111 @@ export class SupabaseMarketplaceService {
   }
 
   /**
-   * Create a new listing in Supabase
+   * Create a new listing in Supabase (Initial status MUST be pending_approval)
    */
-  static async createListing(listingData: Omit<GamingListing, 'id' | 'createdAt' | 'viewsCount' | 'savesCount'>): Promise<GamingListing> {
+  static async createListing(
+    listingData: Omit<GamingListing, 'id' | 'createdAt' | 'viewsCount' | 'savesCount'>
+  ): Promise<GamingListing> {
+    // Enforce initial status as pending_approval
+    const enforcedPayload = {
+      ...listingData,
+      status: 'pending_approval' as const,
+    };
+
     const supabase = getSupabase();
     if (!supabase) {
-      return MarketplaceStore.createListing(listingData);
+      return MarketplaceStore.createListing(enforcedPayload);
     }
 
-    const { data, error } = await supabase
-      .from('listings')
-      .insert({
-        game_id: listingData.game,
-        title: listingData.title,
-        price: listingData.price,
-        original_price: listingData.originalPrice || null,
-        description: listingData.description,
-        account_age: listingData.accountAge || null,
-        linked_via: listingData.linkedVia,
-        status: listingData.status,
-        is_featured: listingData.isFeatured,
-        is_verified: listingData.isVerified,
-        seller_id: listingData.sellerId,
-        tags: listingData.tags,
-        bgmi_attributes: (listingData.bgmi as any) || null,
-        freefire_attributes: (listingData.freefire as any) || null,
-        valorant_attributes: (listingData.valorant as any) || null,
-        clash_attributes: (listingData.clash as any) || null,
-        codm_attributes: (listingData.codm as any) || null,
-      })
-      .select()
-      .single();
+    try {
+      // Check if sellerId is a valid UUID, otherwise fetch active session user id
+      let sellerUuid = listingData.sellerId;
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-    if (error) {
-      console.warn('Supabase listing insert failed, writing to fallback store:', error);
-      return MarketplaceStore.createListing(listingData);
+      if (!uuidRegex.test(sellerUuid)) {
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (sessionData.session?.user?.id) {
+          sellerUuid = sessionData.session.user.id;
+        }
+      }
+
+      // If valid UUID exists in Supabase Auth, insert to PostgreSQL
+      if (uuidRegex.test(sellerUuid)) {
+        const { data, error } = await supabase
+          .from('listings')
+          .insert({
+            game_id: listingData.game,
+            title: listingData.title,
+            price: listingData.price,
+            original_price: listingData.originalPrice || null,
+            description: listingData.description,
+            account_age: listingData.accountAge || null,
+            linked_via: listingData.linkedVia,
+            status: 'pending_approval',
+            is_featured: listingData.isFeatured || false,
+            is_verified: listingData.isVerified || false,
+            seller_id: sellerUuid,
+            tags: listingData.tags || [],
+            bgmi_attributes: (listingData.bgmi as any) || null,
+            freefire_attributes: (listingData.freefire as any) || null,
+            valorant_attributes: (listingData.valorant as any) || null,
+            clash_attributes: (listingData.clash as any) || null,
+            codm_attributes: (listingData.codm as any) || null,
+          })
+          .select()
+          .single();
+
+        if (!error && data) {
+          // Insert screenshots into listing_images
+          if (listingData.screenshots && listingData.screenshots.length > 0) {
+            const imageRows = listingData.screenshots.map((url, idx) => ({
+              listing_id: data.id,
+              image_url: url,
+              is_primary: idx === 0,
+              display_order: idx,
+            }));
+            await supabase.from('listing_images').insert(imageRows);
+          }
+
+          const createdListing: GamingListing = {
+            ...enforcedPayload,
+            id: data.id,
+            sellerId: sellerUuid,
+            viewsCount: 0,
+            savesCount: 0,
+            createdAt: data.created_at,
+          };
+
+          // Also mirror in local store cache for instant dashboard updates
+          MarketplaceStore.createListingWithCustomId(createdListing);
+          return createdListing;
+        }
+      }
+    } catch (err) {
+      console.warn('Supabase listing insert failed, using fallback store:', err);
     }
 
-    // Insert screenshots into listing_images
-    if (listingData.screenshots && listingData.screenshots.length > 0) {
-      const imageRows = listingData.screenshots.map((url, idx) => ({
-        listing_id: data.id,
-        image_url: url,
-        is_primary: idx === 0,
-        display_order: idx,
-      }));
-      await supabase.from('listing_images').insert(imageRows);
-    }
-
-    return {
-      ...listingData,
-      id: data.id,
-      viewsCount: 0,
-      savesCount: 0,
-      createdAt: data.created_at,
-    };
+    return MarketplaceStore.createListing(enforcedPayload);
   }
 
   /**
-   * Moderate listing (Admin Approve)
+   * Moderate listing (Admin Approve - makes listing public)
    */
   static async approveListing(listingId: string, notes?: string): Promise<void> {
     const supabase = getSupabase();
     if (supabase) {
-      await supabase
-        .from('listings')
-        .update({
-          status: 'approved',
-          approval_notes: notes || 'Approved by GAMING STORE Admin',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', listingId);
+      try {
+        await supabase
+          .from('listings')
+          .update({
+            status: 'approved',
+            approval_notes: notes || 'Verified and approved by GAMING STORE Admin',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', listingId);
+      } catch (err) {
+        console.warn('Supabase approve error:', err);
+      }
     }
     await MarketplaceStore.approveListing(listingId, notes);
   }
@@ -158,16 +192,62 @@ export class SupabaseMarketplaceService {
   static async rejectListing(listingId: string, notes: string): Promise<void> {
     const supabase = getSupabase();
     if (supabase) {
-      await supabase
-        .from('listings')
-        .update({
-          status: 'rejected',
-          approval_notes: notes,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', listingId);
+      try {
+        await supabase
+          .from('listings')
+          .update({
+            status: 'rejected',
+            approval_notes: notes,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', listingId);
+      } catch (err) {
+        console.warn('Supabase reject error:', err);
+      }
     }
     await MarketplaceStore.rejectListing(listingId, notes);
+  }
+
+  /**
+   * Update listing (Price or Description)
+   */
+  static async updateListing(
+    listingId: string,
+    updates: Partial<GamingListing>,
+    userEmail?: string
+  ): Promise<void> {
+    const supabase = getSupabase();
+    if (supabase) {
+      try {
+        const payload: Record<string, any> = {
+          updated_at: new Date().toISOString(),
+        };
+        if (updates.price !== undefined) payload.price = updates.price;
+        if (updates.description !== undefined) payload.description = updates.description;
+        if (updates.status !== undefined) payload.status = updates.status;
+
+        await supabase.from('listings').update(payload).eq('id', listingId);
+      } catch (err) {
+        console.warn('Supabase update listing error:', err);
+      }
+    }
+    await MarketplaceStore.updateListing(listingId, updates, userEmail);
+  }
+
+  /**
+   * Delete listing
+   */
+  static async deleteListing(listingId: string, userEmail?: string): Promise<void> {
+    const supabase = getSupabase();
+    if (supabase) {
+      try {
+        await supabase.from('listing_images').delete().eq('listing_id', listingId);
+        await supabase.from('listings').delete().eq('id', listingId);
+      } catch (err) {
+        console.warn('Supabase delete listing error:', err);
+      }
+    }
+    await MarketplaceStore.deleteListing(listingId, userEmail);
   }
 
   /**

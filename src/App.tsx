@@ -34,6 +34,7 @@ import { PolicyPages } from './components/PolicyPages.tsx';
 import { useAuth } from './hooks/useAuth.ts';
 import { ProtectedRoute } from './components/ProtectedRoute.tsx';
 import { SupabaseAuthModal } from './components/SupabaseAuthModal.tsx';
+import { SupabaseMarketplaceService } from './services/supabaseMarketplace.ts';
 
 import {
   ShieldCheck,
@@ -49,6 +50,7 @@ import {
   Mail,
   Store,
   Layers,
+  ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
 
@@ -103,17 +105,27 @@ export default function App() {
     rank: 'All',
     verifiedOnly: false,
     status: 'approved',
-    sortBy: 'featured',
+    sortBy: 'recent',
     sellerFilter: 'all',
+    rareSkin: 'all',
   });
 
-  // Load initial data
+  // Pagination State (6 items per page for responsive grid)
+  const [currentPageIndex, setCurrentPageIndex] = useState(1);
+  const ITEMS_PER_PAGE = 6;
+
+  // Reset page index on filter change
+  useEffect(() => {
+    setCurrentPageIndex(1);
+  }, [filters]);
+
+  // Load initial data from Supabase PostgreSQL (with cache fallback)
   const loadData = async () => {
     try {
       await testConnection();
       await MarketplaceStore.initializeDatabase();
       const [allListings, allReviews] = await Promise.all([
-        MarketplaceStore.getListings(),
+        SupabaseMarketplaceService.getListings(),
         Promise.resolve(MarketplaceStore.getReviews()),
       ]);
       setListings(allListings);
@@ -134,6 +146,7 @@ export default function App() {
   const handleSelectGame = (game: GameType | 'all') => {
     setActiveGame(game);
     setFilters((prev) => ({ ...prev, game }));
+    setCurrentPageIndex(1);
   };
 
   // Navigation Handler
@@ -151,7 +164,7 @@ export default function App() {
           return false;
         }
 
-        // Search query
+        // Search query (title, game, seller, character ID, tags)
         if (filters.search.trim()) {
           const q = filters.search.toLowerCase();
           const matchTitle = listing.title.toLowerCase().includes(q);
@@ -182,9 +195,77 @@ export default function App() {
           }
         }
 
-        // Price ceiling
+        // Min & Max Price Ceiling
+        if (filters.minPrice > 0 && listing.price < filters.minPrice) {
+          return false;
+        }
         if (listing.price > filters.maxPrice) {
           return false;
+        }
+
+        // Min Level Filter
+        const accountLevel =
+          listing.bgmi?.accountLevel ||
+          listing.freefire?.accountLevel ||
+          listing.valorant?.accountLevel ||
+          listing.codm?.accountLevel ||
+          listing.clash?.townHallLevel ||
+          0;
+        if (filters.minLevel > 0 && accountLevel < filters.minLevel) {
+          return false;
+        }
+
+        // Rank Filter
+        if (filters.rank && filters.rank !== 'All') {
+          const r = filters.rank.toLowerCase();
+          const bgmiRank = listing.bgmi?.currentRank?.toLowerCase() || '';
+          const ffRank = listing.freefire?.rank?.toLowerCase() || '';
+          const valRank = listing.valorant?.rank?.toLowerCase() || '';
+          const codmRank = listing.codm?.multiplayerRank?.toLowerCase() || '';
+          const cocTh = listing.clash?.townHallLevel ? `th${listing.clash.townHallLevel}` : '';
+
+          const rankMatch =
+            bgmiRank.includes(r) ||
+            ffRank.includes(r) ||
+            valRank.includes(r) ||
+            codmRank.includes(r) ||
+            cocTh.includes(r);
+
+          if (!rankMatch) return false;
+        }
+
+        // Rare Skin & Collection Filter
+        if (filters.rareSkin && filters.rareSkin !== 'all') {
+          const skinQ = filters.rareSkin.toLowerCase();
+          const titleMatch = listing.title.toLowerCase().includes(skinQ);
+          const descMatch = listing.description.toLowerCase().includes(skinQ);
+          const tagsMatch = listing.tags?.some((t) => t.toLowerCase().includes(skinQ));
+          const bgmiGlacier = listing.bgmi?.glacierM416?.toLowerCase().includes(skinQ);
+          const bgmiXSuit = listing.bgmi?.xSuits?.toLowerCase().includes(skinQ);
+          const ffEvo = listing.freefire?.evoGuns?.toLowerCase().includes(skinQ);
+          const ffBundle = listing.freefire?.rareBundles?.toLowerCase().includes(skinQ);
+          const valVandal = listing.valorant?.vandalSkins?.toLowerCase().includes(skinQ);
+          const valKnife = listing.valorant?.knifeSkins?.toLowerCase().includes(skinQ);
+          const valCol = listing.valorant?.collections?.toLowerCase().includes(skinQ);
+          const clashMatch =
+            listing.clash?.troopLevels?.toLowerCase().includes(skinQ) ||
+            listing.clash?.baseProgress?.toLowerCase().includes(skinQ);
+
+          if (
+            !titleMatch &&
+            !descMatch &&
+            !tagsMatch &&
+            !bgmiGlacier &&
+            !bgmiXSuit &&
+            !ffEvo &&
+            !ffBundle &&
+            !valVandal &&
+            !valKnife &&
+            !valCol &&
+            !clashMatch
+          ) {
+            return false;
+          }
         }
 
         // Verified seller only
@@ -199,8 +280,9 @@ export default function App() {
           }
         }
 
-        // Status: By default show approved and sold on public marketplace
-        if (listing.status === 'rejected' || listing.status === 'suspended') {
+        // Public marketplace display rule:
+        // Only show approved and sold listings. Pending approval items appear in seller's dashboard only.
+        if (listing.status !== 'approved' && listing.status !== 'sold') {
           return false;
         }
 
@@ -225,6 +307,13 @@ export default function App() {
         }
       });
   }, [listings, filters]);
+
+  // Paginated Listings Slice
+  const totalPages = Math.ceil(filteredListings.length / ITEMS_PER_PAGE) || 1;
+  const paginatedListings = useMemo(() => {
+    const start = (currentPageIndex - 1) * ITEMS_PER_PAGE;
+    return filteredListings.slice(start, start + ITEMS_PER_PAGE);
+  }, [filteredListings, currentPageIndex]);
 
   // Featured Accounts for homepage section
   const featuredListings = useMemo(() => {

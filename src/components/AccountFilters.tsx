@@ -68,45 +68,119 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
       </div>
 
       {/* Detail Filters Grid */}
-      <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-        {/* Max Price Slider */}
-        <div>
-          <div className="flex items-center justify-between font-bold text-slate-300 mb-1.5">
-            <span>Budget Ceiling</span>
-            <span className="font-mono text-emerald-400 font-bold">
-              ₹{filters.maxPrice.toLocaleString('en-IN')}
-            </span>
-          </div>
+      <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3.5 text-xs">
+        {/* Search by Title / ID */}
+        <div className="sm:col-span-2 lg:col-span-1 xl:col-span-2">
+          <label className="block font-bold text-slate-300 mb-1">Search Account / Skin</label>
           <input
-            type="range"
-            min="2000"
-            max="60000"
-            step="1000"
-            value={filters.maxPrice}
-            onChange={(e) => onChange({ maxPrice: Number(e.target.value) })}
-            className="w-full accent-emerald-500 cursor-pointer"
+            type="text"
+            value={filters.search}
+            onChange={(e) => onChange({ search: e.target.value })}
+            placeholder="Search Glacier, Sakura, Kuronami, Conqueror..."
+            className="w-full rounded-xl border border-slate-800 bg-[#07090f] px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
           />
         </div>
 
-        {/* Sort By */}
+        {/* Min & Max Price Inputs */}
         <div>
-          <label className="block font-bold text-slate-300 mb-1.5">Sort Listings</label>
+          <label className="block font-bold text-slate-300 mb-1">
+            Price Range (₹)
+          </label>
+          <div className="flex items-center gap-1.5">
+            <input
+              type="number"
+              placeholder="Min"
+              min={0}
+              step={500}
+              value={filters.minPrice === 0 ? '' : filters.minPrice}
+              onChange={(e) => onChange({ minPrice: e.target.value === '' ? 0 : Number(e.target.value) })}
+              className="w-1/2 rounded-xl border border-slate-800 bg-[#07090f] px-2.5 py-2 text-xs text-white font-mono placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+            <span className="text-slate-500">-</span>
+            <input
+              type="number"
+              placeholder="Max"
+              min={1000}
+              step={1000}
+              value={filters.maxPrice}
+              onChange={(e) => onChange({ maxPrice: Number(e.target.value) })}
+              className="w-1/2 rounded-xl border border-slate-800 bg-[#07090f] px-2.5 py-2 text-xs text-white font-mono placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Rank Filter */}
+        <div>
+          <label className="block font-bold text-slate-300 mb-1">Competitive Rank</label>
+          <select
+            value={filters.rank}
+            onChange={(e) => onChange({ rank: e.target.value })}
+            className="w-full rounded-xl border border-slate-800 bg-[#07090f] px-3 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+          >
+            <option value="All">All Ranks</option>
+            <option value="Conqueror">Conqueror / Grandmaster</option>
+            <option value="Ace Dominator">Ace Dominator / Ace</option>
+            <option value="Immortal">Immortal / Radiant</option>
+            <option value="Heroic">Heroic (Free Fire)</option>
+            <option value="TH16">Town Hall 16 / 15</option>
+            <option value="Legendary">Legendary (COD Mobile)</option>
+          </select>
+        </div>
+
+        {/* Min Level Filter */}
+        <div>
+          <label className="block font-bold text-slate-300 mb-1">Min Level</label>
+          <select
+            value={filters.minLevel}
+            onChange={(e) => onChange({ minLevel: Number(e.target.value) })}
+            className="w-full rounded-xl border border-slate-800 bg-[#07090f] px-3 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+          >
+            <option value={0}>Any Level</option>
+            <option value={50}>Level 50+</option>
+            <option value={65}>Level 65+</option>
+            <option value={75}>Level 75+</option>
+            <option value={80}>Level 80+ (OG)</option>
+          </select>
+        </div>
+
+        {/* Rare Skin / Collection Filter */}
+        <div>
+          <label className="block font-bold text-slate-300 mb-1">Rare Skins &amp; Outfits</label>
+          <select
+            value={filters.rareSkin || 'all'}
+            onChange={(e) => onChange({ rareSkin: e.target.value })}
+            className="w-full rounded-xl border border-slate-800 bg-[#07090f] px-3 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+          >
+            <option value="all">All Skins / Items</option>
+            <option value="Glacier">Glacier M416</option>
+            <option value="X-Suit">X-Suit (Blood Raven / Poseidon)</option>
+            <option value="Sakura">Sakura / Hip Hop Bundle</option>
+            <option value="Evo Gun">Evo Guns (Draco / Cobra)</option>
+            <option value="Kuronami">Kuronami / Prime Vandal</option>
+            <option value="Champions">Champions Butterfly / Karambit</option>
+            <option value="Max">Max Heroes / Defenses (CoC)</option>
+          </select>
+        </div>
+
+        {/* Sort Listings */}
+        <div>
+          <label className="block font-bold text-slate-300 mb-1">Sort By</label>
           <select
             value={filters.sortBy}
             onChange={(e) => onChange({ sortBy: e.target.value as any })}
             className="w-full rounded-xl border border-slate-800 bg-[#07090f] px-3 py-2 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
           >
+            <option value="recent">Newest (Recently Added)</option>
+            <option value="price-asc">Price: Lowest First</option>
+            <option value="price-desc">Price: Highest First</option>
             <option value="featured">Featured First</option>
-            <option value="recent">Recently Added</option>
-            <option value="price-asc">Price: Low to High</option>
-            <option value="price-desc">Price: High to Low</option>
             <option value="level-desc">Highest Account Level</option>
           </select>
         </div>
 
         {/* Filter by Specific Store */}
-        <div>
-          <label className="block font-bold text-slate-300 mb-1.5">Filter by Store</label>
+        <div className="sm:col-span-2 lg:col-span-1 xl:col-span-3">
+          <label className="block font-bold text-slate-300 mb-1">Seller Store</label>
           <select
             value={filters.sellerFilter || 'all'}
             onChange={(e) => onChange({ sellerFilter: e.target.value })}
@@ -121,18 +195,18 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
           </select>
         </div>
 
-        {/* Verification & Availability Toggles */}
-        <div className="flex items-center gap-4 pt-4 sm:pt-6">
-          <label className="flex items-center gap-2 cursor-pointer">
+        {/* Verification Toggle */}
+        <div className="sm:col-span-2 lg:col-span-1 xl:col-span-3 flex items-center justify-end pt-2 sm:pt-6">
+          <label className="flex items-center gap-2 cursor-pointer bg-slate-900/60 border border-slate-800 px-3 py-2 rounded-xl">
             <input
               type="checkbox"
               checked={filters.verifiedOnly}
               onChange={(e) => onChange({ verifiedOnly: e.target.checked })}
               className="rounded border-slate-700 bg-slate-900 text-emerald-500 focus:ring-0"
             />
-            <span className="font-semibold text-slate-300 flex items-center gap-1">
-              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-              Verified Stores Only
+            <span className="font-semibold text-slate-300 flex items-center gap-1.5">
+              <ShieldCheck className="h-4 w-4 text-emerald-400" />
+              <span>Verified Stores Only</span>
             </span>
           </label>
         </div>
