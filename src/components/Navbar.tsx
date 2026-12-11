@@ -22,6 +22,7 @@ import {
   Swords,
   Castle,
   Crown,
+  Bell,
 } from 'lucide-react';
 import { isSupabaseConfigured } from '../lib/supabase.ts';
 
@@ -36,6 +37,7 @@ interface NavbarProps {
   onOpenAuthModal: () => void;
   onLogout: () => void;
   unreadChatCount: number;
+  unreadNotificationCount?: number;
 }
 
 export const Navbar: React.FC<NavbarProps> = ({
@@ -49,6 +51,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAuthModal,
   onLogout,
   unreadChatCount,
+  unreadNotificationCount = 0,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [gamesDropdownOpen, setGamesDropdownOpen] = useState(false);
@@ -261,9 +264,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                   {currentUser.name.charAt(0).toUpperCase()}
                 </div>
                 <span className="hidden sm:inline font-bold max-w-[100px] truncate">{currentUser.name}</span>
-                {unreadChatCount > 0 && (
-                  <span className="flex h-4 w-4 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white">
-                    {unreadChatCount}
+                {(unreadChatCount + unreadNotificationCount) > 0 && (
+                  <span className="flex h-4 min-w-[16px] px-1 items-center justify-center rounded-full bg-rose-500 text-[10px] font-bold text-white">
+                    {unreadChatCount + unreadNotificationCount}
                   </span>
                 )}
                 <ChevronDown className="h-3.5 w-3.5 text-slate-400" />
@@ -351,6 +354,24 @@ export const Navbar: React.FC<NavbarProps> = ({
                   >
                     <Heart className="h-3.5 w-3.5 text-pink-400" />
                     <span>Wishlist ({currentUser.wishlist.length})</span>
+                  </button>
+
+                  <button
+                    onClick={() => {
+                      onNavigatePage('notifications');
+                      setProfileDropdownOpen(false);
+                    }}
+                    className="flex items-center justify-between w-full rounded-lg px-3 py-2 text-slate-300 hover:bg-slate-900 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2">
+                      <Bell className="h-3.5 w-3.5 text-purple-400" />
+                      <span>Notifications</span>
+                    </div>
+                    {unreadNotificationCount > 0 && (
+                      <span className="rounded bg-purple-500/20 text-purple-300 text-[10px] font-bold px-1.5 py-0.2">
+                        {unreadNotificationCount} new
+                      </span>
+                    )}
                   </button>
 
                   {currentUser.role === 'admin' && (

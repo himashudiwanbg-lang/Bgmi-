@@ -35,6 +35,8 @@ import { useAuth } from './hooks/useAuth.ts';
 import { ProtectedRoute } from './components/ProtectedRoute.tsx';
 import { SupabaseAuthModal } from './components/SupabaseAuthModal.tsx';
 import { SupabaseMarketplaceService } from './services/supabaseMarketplace.ts';
+import { SupabaseChatService } from './services/supabaseChat.ts';
+import { SupabaseDashboardService } from './services/supabaseDashboard.ts';
 
 import {
   ShieldCheck,
@@ -67,11 +69,17 @@ export default function App() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [localUser, setLocalUser] = useState<UserAccountProfile>(() => MarketplaceStore.getCurrentUser());
-  const currentUser: UserAccountProfile = authUser || localUser;
+  const baseUser: UserAccountProfile = authUser || localUser;
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() => baseUser.wishlist || []);
+  const currentUser: UserAccountProfile = useMemo(
+    () => ({ ...baseUser, wishlist: wishlistIds }),
+    [baseUser, wishlistIds]
+  );
   const [loading, setLoading] = useState(true);
 
   // Page Routing: 'home' | 'browse' | 'sell' | 'dashboard' | 'scammer_wall' | 'how_it_works' | 'safety' | 'about' | 'contact' | 'terms' | 'privacy' | 'refund'
   const [currentPage, setCurrentPage] = useState<string>('home');
+  const [dashboardInitialTab, setDashboardInitialTab] = useState<string>('overview');
   const [activeGame, setActiveGame] = useState<GameType | 'all'>('all');
 
   // Modals State
@@ -83,6 +91,8 @@ export default function App() {
   const [isTrackOrderOpen, setIsTrackOrderOpen] = useState(false);
   const [trackingOrderId, setTrackingOrderId] = useState('');
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
 
 
   // Notification Toast Banner
@@ -124,13 +134,15 @@ export default function App() {
     try {
       await testConnection();
       await MarketplaceStore.initializeDatabase();
-      const [allListings, allReviews] = await Promise.all([
+      const [allListings, allReviews, savedWishlist] = await Promise.all([
         SupabaseMarketplaceService.getListings(),
         Promise.resolve(MarketplaceStore.getReviews()),
+        SupabaseMarketplaceService.getUserWishlist(baseUser.uid),
       ]);
       setListings(allListings);
       setReviews(allReviews);
-      setOrders(MarketplaceStore.getOrders(currentUser.email));
+      setWishlistIds(savedWishlist);
+      setOrders(MarketplaceStore.getOrders(baseUser.email));
     } catch (err) {
       console.warn('Initial load warning:', err);
     } finally {
@@ -140,7 +152,7 @@ export default function App() {
 
   useEffect(() => {
     loadData();
-  }, [currentUser]);
+  }, [baseUser.uid, baseUser.email]);
 
   // Sync activeGame with filters
   const handleSelectGame = (game: GameType | 'all') => {
@@ -151,6 +163,35 @@ export default function App() {
 
   // Navigation Handler
   const handleNavigatePage = (page: string) => {
+    if (page === 'admin') {
+      setIsAdminOpen(true);
+      return;
+    }
+    if (page === 'dashboard_chats') {
+      setIsChatOpen(true);
+      return;
+    }
+    if (page === 'dashboard_offers') {
+      setDashboardInitialTab('offers');
+      setCurrentPage('dashboard');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (page === 'wishlist') {
+      setDashboardInitialTab('wishlist');
+      setCurrentPage('dashboard');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (page === 'notifications') {
+      setDashboardInitialTab('notifications');
+      setCurrentPage('dashboard');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (page === 'dashboard') {
+      setDashboardInitialTab('overview');
+    }
     setCurrentPage(page);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -273,9 +314,9 @@ export default function App() {
           return false;
         }
 
-        // Store / Seller Filter
+        // Store / Seller Filter (matches by sellerId without exposing private email)
         if (filters.sellerFilter && filters.sellerFilter !== 'all') {
-          if (listing.sellerEmail?.toLowerCase() !== filters.sellerFilter.toLowerCase()) {
+          if (listing.sellerId !== filters.sellerFilter) {
             return false;
           }
         }
@@ -320,21 +361,51 @@ export default function App() {
     return listings.filter((l) => l.isFeatured && (l.status === 'approved' || (l as any).status === 'available'));
   }, [listings]);
 
-  // Unread chat count
-  const unreadChatCount = useMemo(() => {
-    const convs = MarketplaceStore.getConversations(currentUser.email);
-    return convs.reduce((sum, c) => {
-      const isBuyer = c.buyerEmail.toLowerCase() === currentUser.email.toLowerCase();
-      return sum + (isBuyer ? c.buyerUnread : c.sellerUnread);
-    }, 0);
-  }, [currentUser, isChatOpen]);
+  // Live unread chat & notification counts backed by Supabase Realtime
+  useEffect(() => {
+    let active = true;
+    const refreshBadges = async () => {
+      try {
+        const [convs, notifs] = await Promise.all([
+          SupabaseChatService.getConversations(currentUser),
+          SupabaseDashboardService.getNotifications(currentUser),
+        ]);
+        if (!active) return;
+        const chatTotal = convs.reduce((sum, c) => {
+          const isBuyer =
+            (c.buyerId && currentUser.uid && c.buyerId === currentUser.uid) ||
+            (c.buyerEmail && c.buyerEmail.toLowerCase() === currentUser.email.toLowerCase());
+          return sum + (isBuyer ? c.buyerUnread : c.sellerUnread);
+        }, 0);
+        setUnreadChatCount(chatTotal);
+        setUnreadNotificationCount(notifs.filter((n) => !n.isRead).length);
+      } catch {
+        // Keep previous counts on transient network error
+      }
+    };
 
-  // Unique sellers list for dropdown
+    refreshBadges();
+
+    const unsubConv = SupabaseChatService.subscribeToUserConversations(currentUser.uid, () => {
+      refreshBadges();
+    });
+    const unsubNotif = SupabaseDashboardService.subscribeToNotifications(currentUser.uid, () => {
+      refreshBadges();
+    });
+
+    return () => {
+      active = false;
+      unsubConv();
+      unsubNotif();
+    };
+  }, [currentUser.uid, currentUser.email, isChatOpen, currentPage]);
+
+  // Unique sellers list for dropdown (public store name + ID only, never private email)
   const availableSellers = useMemo(() => {
-    const map = new Map<string, { email: string; name: string }>();
+    const map = new Map<string, { id: string; name: string }>();
     listings.forEach((l) => {
-      if (l.sellerEmail && l.sellerName) {
-        map.set(l.sellerEmail.toLowerCase(), { email: l.sellerEmail, name: l.sellerName });
+      if ((l.status === 'approved' || l.status === 'sold') && l.sellerId && l.sellerName) {
+        map.set(l.sellerId, { id: l.sellerId, name: l.sellerName });
       }
     });
     return Array.from(map.values());
@@ -376,11 +447,15 @@ export default function App() {
     showNotification('Logged out. Switched to guest browsing profile.');
   };
 
-  // Open Chat from anywhere (listing details, card, dashboard)
-  const handleOpenChatWithSeller = (listing: GamingListing) => {
-    const conv = MarketplaceStore.getOrCreateConversation(listing, currentUser.email, currentUser.name);
-    setActiveChatConvId(conv.id);
-    setIsChatOpen(true);
+  // Open Chat from anywhere (listing details, card, dashboard) via secure Supabase service
+  const handleOpenChatWithSeller = async (listing: GamingListing) => {
+    try {
+      const conv = await SupabaseChatService.getOrCreateConversation(listing, currentUser);
+      setActiveChatConvId(conv.id);
+      setIsChatOpen(true);
+    } catch (err: any) {
+      showNotification(err?.message || 'Unable to start conversation.');
+    }
   };
 
   const handleOpenChatByConvId = (convId?: string) => {
@@ -388,11 +463,65 @@ export default function App() {
     setIsChatOpen(true);
   };
 
-  // Wishlist toggle
-  const handleToggleWishlist = (listingId: string) => {
-    MarketplaceStore.toggleWishlist(listingId);
-    handleSetCurrentUser(MarketplaceStore.getCurrentUser());
-    showNotification('Updated wishlist items');
+  // Wishlist toggle (persists to Supabase public.wishlists when connected)
+  const handleToggleWishlist = async (listingId: string) => {
+    const wasSaved = wishlistIds.includes(listingId);
+    const updatedWishlist = await SupabaseMarketplaceService.toggleWishlist(listingId, wishlistIds);
+    setWishlistIds(updatedWishlist);
+    showNotification(wasSaved ? 'Removed account from your wishlist' : 'Saved account to your wishlist');
+  };
+
+  // Shared Pagination Controls Renderer
+  const renderPagination = () => {
+    if (filteredListings.length <= ITEMS_PER_PAGE) return null;
+    const startItem = (currentPageIndex - 1) * ITEMS_PER_PAGE + 1;
+    const endItem = Math.min(currentPageIndex * ITEMS_PER_PAGE, filteredListings.length);
+
+    return (
+      <div className="mt-8 flex flex-col sm:flex-row items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-[#0b0d14] px-5 py-3.5 text-xs">
+        <span className="font-mono text-slate-400">
+          Showing <strong className="text-white">{startItem}-{endItem}</strong> of{' '}
+          <strong className="text-emerald-400">{filteredListings.length}</strong> verified accounts
+        </span>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={currentPageIndex === 1}
+            onClick={() => setCurrentPageIndex((p) => Math.max(1, p - 1))}
+            className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-bold text-slate-300 hover:border-emerald-500/50 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" />
+            <span>Prev</span>
+          </button>
+
+          {Array.from({ length: totalPages }, (_, idx) => idx + 1).map((pageNum) => (
+            <button
+              key={pageNum}
+              type="button"
+              onClick={() => setCurrentPageIndex(pageNum)}
+              className={`h-8 w-8 rounded-lg font-mono font-bold transition-colors cursor-pointer ${
+                currentPageIndex === pageNum
+                  ? 'bg-emerald-500 text-black shadow-md shadow-emerald-500/20'
+                  : 'border border-slate-800 bg-slate-900 text-slate-300 hover:border-slate-700 hover:text-white'
+              }`}
+            >
+              {pageNum}
+            </button>
+          ))}
+
+          <button
+            type="button"
+            disabled={currentPageIndex === totalPages}
+            onClick={() => setCurrentPageIndex((p) => Math.min(totalPages, p + 1))}
+            className="flex items-center gap-1 rounded-lg border border-slate-800 bg-slate-900 px-3 py-1.5 font-bold text-slate-300 hover:border-emerald-500/50 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          >
+            <span>Next</span>
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -423,6 +552,7 @@ export default function App() {
         onOpenAuthModal={() => setIsAuthModalOpen(true)}
         onLogout={handleLogout}
         unreadChatCount={unreadChatCount}
+        unreadNotificationCount={unreadNotificationCount}
       />
 
       {/* Page Routing */}
@@ -521,8 +651,9 @@ export default function App() {
                         rank: 'All',
                         verifiedOnly: false,
                         status: 'approved',
-                        sortBy: 'featured',
+                        sortBy: 'recent',
                         sellerFilter: 'all',
+                        rareSkin: 'all',
                       })
                     }
                     totalResults={filteredListings.length}
@@ -540,18 +671,21 @@ export default function App() {
                     </p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-6">
-                    {filteredListings.map((listing) => (
-                      <AccountCard
-                        key={listing.id}
-                        listing={listing}
-                        onSelect={(item) => setSelectedListing(item)}
-                        onQuickBuy={(item) => setCheckoutListing(item)}
-                        isWishlisted={currentUser.wishlist?.includes(listing.id)}
-                        onToggleWishlist={handleToggleWishlist}
-                      />
-                    ))}
-                  </div>
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-6">
+                      {paginatedListings.map((listing) => (
+                        <AccountCard
+                          key={listing.id}
+                          listing={listing}
+                          onSelect={(item) => setSelectedListing(item)}
+                          onQuickBuy={(item) => setCheckoutListing(item)}
+                          isWishlisted={currentUser.wishlist?.includes(listing.id)}
+                          onToggleWishlist={handleToggleWishlist}
+                        />
+                      ))}
+                    </div>
+                    {renderPagination()}
+                  </>
                 )}
               </div>
             </section>
@@ -646,8 +780,9 @@ export default function App() {
                       rank: 'All',
                       verifiedOnly: false,
                       status: 'approved',
-                      sortBy: 'featured',
+                      sortBy: 'recent',
                       sellerFilter: 'all',
+                      rareSkin: 'all',
                     })
                   }
                   totalResults={filteredListings.length}
@@ -655,18 +790,31 @@ export default function App() {
                 />
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-6">
-                {filteredListings.map((listing) => (
-                  <AccountCard
-                    key={listing.id}
-                    listing={listing}
-                    onSelect={(item) => setSelectedListing(item)}
-                    onQuickBuy={(item) => setCheckoutListing(item)}
-                    isWishlisted={currentUser.wishlist?.includes(listing.id)}
-                    onToggleWishlist={handleToggleWishlist}
-                  />
-                ))}
-              </div>
+              {filteredListings.length === 0 ? (
+                <div className="rounded-2xl border border-slate-800 bg-[#0d0f18] p-12 text-center">
+                  <ShieldCheck className="mx-auto h-12 w-12 text-emerald-400 mb-3" />
+                  <h3 className="text-lg font-bold text-white">No Matching Accounts Found</h3>
+                  <p className="mt-1 text-xs text-slate-400 max-w-md mx-auto">
+                    Try adjusting your game category, price range, rank, level, or skin filters.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-3 gap-6">
+                    {paginatedListings.map((listing) => (
+                      <AccountCard
+                        key={listing.id}
+                        listing={listing}
+                        onSelect={(item) => setSelectedListing(item)}
+                        onQuickBuy={(item) => setCheckoutListing(item)}
+                        isWishlisted={currentUser.wishlist?.includes(listing.id)}
+                        onToggleWishlist={handleToggleWishlist}
+                      />
+                    ))}
+                  </div>
+                  {renderPagination()}
+                </>
+              )}
             </div>
           </div>
         )}
@@ -711,6 +859,9 @@ export default function App() {
                 if (target) setSelectedListing(target);
               }}
               onRefreshData={loadData}
+              onToggleWishlist={handleToggleWishlist}
+              onNotification={showNotification}
+              initialTab={dashboardInitialTab}
             />
           </ProtectedRoute>
         )}
@@ -817,6 +968,7 @@ export default function App() {
       {isChatOpen && (
         <ChatSystemModal
           currentUser={currentUser}
+          allListings={listings}
           initialConversationId={activeChatConvId}
           onClose={() => setIsChatOpen(false)}
           onViewListing={(listingId) => {
@@ -827,6 +979,7 @@ export default function App() {
             }
           }}
           onRefreshData={loadData}
+          onNotification={showNotification}
         />
       )}
 

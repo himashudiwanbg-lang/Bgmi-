@@ -9,6 +9,7 @@ import {
   GameType,
 } from '../types/marketplace.ts';
 import { MarketplaceStore, SUPER_ADMIN_EMAIL } from '../services/marketplaceStore.ts';
+import { SupabaseMarketplaceService } from '../services/supabaseMarketplace.ts';
 import { auth, googleProvider } from '../services/firebase.ts';
 import { signInWithPopup } from 'firebase/auth';
 import {
@@ -69,6 +70,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [scamReports, setScamReports] = useState<ScamReport[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [gameFilter, setGameFilter] = useState<GameType | 'all'>('all');
+  const [adminError, setAdminError] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [rejectingListingId, setRejectingListingId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
 
   // Listing Edit / Creation State
   const [isEditingListing, setIsEditingListing] = useState(false);
@@ -91,7 +96,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Load data on mount & user switch
   const loadDashboardData = async () => {
     const [allListings, allScams, allUsers] = await Promise.all([
-      MarketplaceStore.getListings(),
+      SupabaseMarketplaceService.getListings(),
       Promise.resolve(MarketplaceStore.getAllScamReports()),
       Promise.resolve(MarketplaceStore.getAllUsers()),
     ]);
@@ -106,7 +111,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     loadDashboardData();
   }, [activeUser]);
 
-  const isSuperAdmin = activeUser.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+  const isSuperAdmin =
+    activeUser.role === 'admin' || activeUser.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
 
   // Fast Login / Switch Account
   const handleEmailLogin = (e?: React.FormEvent, directEmail?: string) => {
@@ -140,7 +146,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const visibleListings = useMemo(() => {
     let base = listings;
     if (!isSuperAdmin) {
-      base = base.filter((l) => l.sellerEmail.toLowerCase() === activeUser.email.toLowerCase());
+      base = base.filter(
+        (l) =>
+          l.sellerId === activeUser.uid ||
+          (Boolean(l.sellerEmail) && l.sellerEmail.toLowerCase() === activeUser.email.toLowerCase())
+      );
     }
     if (gameFilter !== 'all') {
       base = base.filter((l) => l.game === gameFilter);
@@ -155,60 +165,100 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       );
     }
     return base;
-  }, [listings, isSuperAdmin, activeUser.email, gameFilter, searchQuery]);
+  }, [listings, isSuperAdmin, activeUser.uid, activeUser.email, gameFilter, searchQuery]);
 
   // Pending listings count
   const pendingApprovalListings = useMemo(() => {
     return listings.filter((l) => l.status === 'pending_approval');
   }, [listings]);
 
-  // Approve listing
+  // Approve listing (Admin only - makes listing public in Supabase)
   const handleApproveListing = async (listingId: string) => {
-    await MarketplaceStore.approveListing(listingId, 'Approved by GAMING STORE Moderator');
-    await loadDashboardData();
-    onRefreshData();
-    if (onNotification) onNotification('Listing approved and published to marketplace!');
+    setAdminError(null);
+    try {
+      await SupabaseMarketplaceService.approveListing(listingId, 'Approved by GAMING STORE Moderator');
+      await loadDashboardData();
+      onRefreshData();
+      if (onNotification) onNotification('Listing approved and published to marketplace!');
+    } catch (err: any) {
+      setAdminError(err?.message || 'Failed to approve listing.');
+    }
   };
 
-  // Reject listing
-  const handleRejectListing = async (listingId: string) => {
-    const reason = prompt('Enter reason for listing rejection (e.g. invalid screenshots, unverifiable level):');
-    if (reason === null) return;
-    await MarketplaceStore.rejectListing(listingId, reason || 'Did not meet marketplace criteria');
-    await loadDashboardData();
-    onRefreshData();
-    if (onNotification) onNotification('Listing marked as rejected.');
+  // Reject listing (inline reason form)
+  const handleConfirmRejectListing = async (listingId: string) => {
+    setAdminError(null);
+    try {
+      await SupabaseMarketplaceService.rejectListing(
+        listingId,
+        rejectReason.trim() || 'Did not meet marketplace verification criteria'
+      );
+      setRejectingListingId(null);
+      setRejectReason('');
+      await loadDashboardData();
+      onRefreshData();
+      if (onNotification) onNotification('Listing marked as rejected.');
+    } catch (err: any) {
+      setAdminError(err?.message || 'Failed to reject listing.');
+    }
   };
 
-  // Delete listing
+  // Delete listing (inline confirmation)
   const handleDeleteListing = async (id: string) => {
-    if (window.confirm('Are you sure you want to delete this listing?')) {
-      await MarketplaceStore.deleteListing(id, activeUser.email);
+    setAdminError(null);
+    try {
+      await SupabaseMarketplaceService.deleteListing(id, activeUser.email);
+      setConfirmDeleteId(null);
       await loadDashboardData();
       onRefreshData();
       if (onNotification) onNotification('Listing deleted successfully');
+    } catch (err: any) {
+      setAdminError(err?.message || 'Failed to delete listing.');
     }
   };
 
   // Toggle Featured status
   const handleToggleFeatured = async (listing: GamingListing) => {
-    await MarketplaceStore.updateListing(listing.id, { isFeatured: !listing.isFeatured }, activeUser.email);
-    await loadDashboardData();
-    onRefreshData();
+    setAdminError(null);
+    try {
+      await SupabaseMarketplaceService.updateListing(
+        listing.id,
+        { isFeatured: !listing.isFeatured },
+        activeUser.email,
+        isSuperAdmin
+      );
+      await loadDashboardData();
+      onRefreshData();
+    } catch (err: any) {
+      setAdminError(err?.message || 'Failed to update featured flag.');
+    }
   };
 
   // Toggle Sold status
   const handleToggleSold = async (listing: GamingListing) => {
+    setAdminError(null);
     const newStatus = listing.status === 'sold' ? 'approved' : 'sold';
-    await MarketplaceStore.updateListing(listing.id, { status: newStatus }, activeUser.email);
-    await loadDashboardData();
-    onRefreshData();
+    try {
+      await SupabaseMarketplaceService.updateListing(
+        listing.id,
+        { status: newStatus },
+        activeUser.email,
+        isSuperAdmin
+      );
+      await loadDashboardData();
+      onRefreshData();
+    } catch (err: any) {
+      setAdminError(err?.message || 'Failed to update sold status.');
+    }
   };
 
   // Moderate Scam Report
   const handleModerateScam = async (reportId: string, status: 'verified' | 'rejected') => {
-    const notes = prompt(`Enter moderation audit notes for ${status.toUpperCase()} status:`) || undefined;
-    MarketplaceStore.moderateScamReport(reportId, status, notes);
+    MarketplaceStore.moderateScamReport(
+      reportId,
+      status,
+      status === 'verified' ? 'Verified and added to Scammer Wall by Admin' : 'Dismissed after review'
+    );
     await loadDashboardData();
     if (onNotification) onNotification(`Scam report updated to: ${status.toUpperCase()}`);
   };
@@ -238,23 +288,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Save / Create Listing
   const handleSaveListing = async (e: React.FormEvent) => {
     e.preventDefault();
+    setAdminError(null);
     try {
       if (editingListingId) {
-        await MarketplaceStore.updateListing(editingListingId, listingFormData, activeUser.email);
+        await SupabaseMarketplaceService.updateListing(
+          editingListingId,
+          listingFormData,
+          activeUser.email,
+          isSuperAdmin
+        );
         if (onNotification) onNotification('Listing updated successfully!');
       } else {
-        await MarketplaceStore.createListing({
+        const created = await SupabaseMarketplaceService.createListing({
           game: listingFormData.game || 'bgmi',
           gameTitle: (listingFormData.game || 'bgmi').toUpperCase(),
           title: listingFormData.title || 'Gaming Account',
           price: Number(listingFormData.price) || 4999,
-          originalPrice: Number(listingFormData.originalPrice) || Number(listingFormData.price) * 1.3,
+          originalPrice: Number(listingFormData.originalPrice) || Math.round(Number(listingFormData.price || 4999) * 1.3),
           description: listingFormData.description || 'Verified gaming account with rare collections.',
           screenshots: listingFormData.screenshots && listingFormData.screenshots.length > 0
             ? listingFormData.screenshots
             : ['/src/assets/images/hero_bgmi_showcase_1796883008380.jpg'],
           accountAge: '2+ Years',
-          status: 'approved',
+          status: 'pending_approval',
           isFeatured: Boolean(listingFormData.isFeatured),
           isVerified: true,
           tags: listingFormData.tags || ['Verified Account'],
@@ -266,7 +322,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           sellerRating: activeUser.rating,
           sellerCompletedDeals: activeUser.totalSales,
         });
-        if (onNotification) onNotification('New listing created and published!');
+        if (isSuperAdmin) {
+          await SupabaseMarketplaceService.approveListing(created.id, 'Published directly by Admin');
+          if (listingFormData.isFeatured) {
+            await SupabaseMarketplaceService.updateListing(created.id, { isFeatured: true }, activeUser.email, true);
+          }
+        }
+        if (onNotification) {
+          onNotification(
+            isSuperAdmin ? 'New listing created and approved live!' : 'New listing submitted for Admin approval!'
+          );
+        }
       }
 
       setIsEditingListing(false);
@@ -274,7 +340,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       await loadDashboardData();
       onRefreshData();
     } catch (err: any) {
-      alert(err.message || 'Error saving listing');
+      setAdminError(err?.message || 'Error saving listing');
     }
   };
 
@@ -403,6 +469,18 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {/* Content Area */}
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          {adminError && (
+            <div className="rounded-xl border border-rose-500/50 bg-rose-950/40 p-3 text-xs text-rose-200 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+                <span>{adminError}</span>
+              </div>
+              <button onClick={() => setAdminError(null)} className="text-rose-300 hover:text-white">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* TAB 1: LISTINGS CATALOG */}
           {activeTab === 'listings' && (
             <div>
@@ -520,14 +598,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                           </td>
                           <td className="p-3 text-slate-400 text-xs">
                             <div>{listing.sellerName}</div>
-                            <div className="text-[10px] text-slate-600 font-mono">{listing.sellerEmail}</div>
+                            {listing.sellerEmail && (
+                              <div className="text-[10px] text-slate-600 font-mono">{listing.sellerEmail}</div>
+                            )}
                           </td>
                           <td className="p-3 text-right">
                             <div className="flex items-center justify-end gap-1.5">
+                              {isSuperAdmin && (
+                                <button
+                                  onClick={() => handleToggleFeatured(listing)}
+                                  title={listing.isFeatured ? 'Unfeature Listing' : 'Feature on Homepage'}
+                                  className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-amber-400 cursor-pointer"
+                                >
+                                  <Sparkles className={`h-4 w-4 ${listing.isFeatured ? 'text-amber-400' : ''}`} />
+                                </button>
+                              )}
                               <button
                                 onClick={() => handleToggleSold(listing)}
                                 title={listing.status === 'sold' ? 'Mark Available' : 'Mark Sold'}
-                                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
                               >
                                 <CheckCircle className={`h-4 w-4 ${listing.status === 'sold' ? 'text-rose-400' : ''}`} />
                               </button>
@@ -538,17 +627,34 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                   setIsEditingListing(true);
                                 }}
                                 title="Edit Listing"
-                                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                                className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
                               >
                                 <Edit2 className="h-4 w-4" />
                               </button>
-                              <button
-                                onClick={() => handleDeleteListing(listing.id)}
-                                title="Delete Listing"
-                                className="rounded p-1 text-slate-400 hover:bg-rose-950 hover:text-rose-400"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
+                              {confirmDeleteId === listing.id ? (
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    onClick={() => handleDeleteListing(listing.id)}
+                                    className="rounded bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white hover:bg-rose-500 cursor-pointer"
+                                  >
+                                    Delete
+                                  </button>
+                                  <button
+                                    onClick={() => setConfirmDeleteId(null)}
+                                    className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-300 cursor-pointer"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  onClick={() => setConfirmDeleteId(listing.id)}
+                                  title="Delete Listing"
+                                  className="rounded p-1 text-slate-400 hover:bg-rose-950 hover:text-rose-400 cursor-pointer"
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              )}
                             </div>
                           </td>
                         </tr>
@@ -610,7 +716,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </span>
                             <span>·</span>
                             <span>
-                              Seller: <strong>{listing.sellerName}</strong> ({listing.sellerEmail})
+                              Seller: <strong>{listing.sellerName}</strong>
                             </span>
                             <span>·</span>
                             <span>
@@ -620,21 +726,55 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex gap-2 w-full md:w-auto">
-                        <button
-                          onClick={() => handleApproveListing(listing.id)}
-                          className="flex-1 md:flex-none flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500"
-                        >
-                          <Check className="h-4 w-4" />
-                          Approve Live
-                        </button>
-                        <button
-                          onClick={() => handleRejectListing(listing.id)}
-                          className="flex-1 md:flex-none flex items-center justify-center gap-1.5 rounded-lg bg-rose-950 border border-rose-800 px-3 py-2 text-xs font-bold text-rose-300 hover:bg-rose-900"
-                        >
-                          <Ban className="h-4 w-4" />
-                          Reject
-                        </button>
+                      <div className="flex flex-col gap-2 w-full md:w-auto">
+                        {rejectingListingId === listing.id ? (
+                          <div className="flex flex-col gap-2 min-w-[240px]">
+                            <input
+                              type="text"
+                              value={rejectReason}
+                              onChange={(e) => setRejectReason(e.target.value)}
+                              placeholder="Reason (e.g. invalid screenshots)"
+                              className="rounded-lg border border-rose-800 bg-[#07080c] px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                            />
+                            <div className="flex gap-1.5">
+                              <button
+                                onClick={() => handleConfirmRejectListing(listing.id)}
+                                className="flex-1 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-500 cursor-pointer"
+                              >
+                                Confirm Reject
+                              </button>
+                              <button
+                                onClick={() => {
+                                  setRejectingListingId(null);
+                                  setRejectReason('');
+                                }}
+                                className="rounded-lg bg-slate-800 px-3 py-1.5 text-xs text-slate-300 hover:text-white cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="flex gap-2">
+                            <button
+                              onClick={() => handleApproveListing(listing.id)}
+                              className="flex-1 md:flex-none flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 cursor-pointer"
+                            >
+                              <Check className="h-4 w-4" />
+                              Approve Live
+                            </button>
+                            <button
+                              onClick={() => {
+                                setRejectingListingId(listing.id);
+                                setRejectReason('');
+                              }}
+                              className="flex-1 md:flex-none flex items-center justify-center gap-1.5 rounded-lg bg-rose-950 border border-rose-800 px-3 py-2 text-xs font-bold text-rose-300 hover:bg-rose-900 cursor-pointer"
+                            >
+                              <Ban className="h-4 w-4" />
+                              Reject
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   ))}

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { GamingListing, GameType, UserAccountProfile } from '../types/marketplace.ts';
 import { MarketplaceStore } from '../services/marketplaceStore.ts';
+import { SupabaseOffersService } from '../services/supabaseOffers.ts';
 import {
   X,
   ShieldCheck,
@@ -54,6 +55,8 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
   const [offerPrice, setOfferPrice] = useState<number>(Math.round(listing.price * 0.9));
   const [offerMessage, setOfferMessage] = useState('');
   const [offerSent, setOfferSent] = useState(false);
+  const [offerError, setOfferError] = useState<string | null>(null);
+  const [isSubmittingOffer, setIsSubmittingOffer] = useState(false);
 
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
   const [reportReason, setReportReason] = useState('Incorrect Screenshots or Level');
@@ -81,29 +84,31 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
     setTimeout(() => setCopiedLink(false), 2000);
   };
 
-  const handleSendOffer = (e: React.FormEvent) => {
+  const handleSendOffer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!offerPrice || offerPrice <= 0) return;
+    if (!offerPrice || offerPrice <= 0 || isSubmittingOffer) return;
+    setOfferError(null);
+    setIsSubmittingOffer(true);
 
-    MarketplaceStore.createOffer({
-      listingId: listing.id,
-      listingTitle: listing.title,
-      game: listing.game,
-      listingPrice: listing.price,
-      offeredPrice: Number(offerPrice),
-      buyerEmail: currentUser.email,
-      buyerName: currentUser.name,
-      sellerEmail: listing.sellerEmail,
-      sellerName: listing.sellerName,
-      message: offerMessage || `I would like to offer ₹${offerPrice} for this account.`,
-    });
+    try {
+      await SupabaseOffersService.submitOffer({
+        listing,
+        buyer: currentUser,
+        offeredPrice: Number(offerPrice),
+        message: offerMessage || `I would like to offer ₹${offerPrice} for this account.`,
+      });
 
-    setOfferSent(true);
-    if (onNotification) onNotification(`Offer of ₹${offerPrice.toLocaleString('en-IN')} sent to seller!`);
-    setTimeout(() => {
-      setOfferSent(false);
-      setIsOfferModalOpen(false);
-    }, 1800);
+      setOfferSent(true);
+      if (onNotification) onNotification(`Offer of ₹${offerPrice.toLocaleString('en-IN')} sent to seller!`);
+      setTimeout(() => {
+        setOfferSent(false);
+        setIsOfferModalOpen(false);
+      }, 1800);
+    } catch (err: any) {
+      setOfferError(err?.message || 'Unable to submit offer.');
+    } finally {
+      setIsSubmittingOffer(false);
+    }
   };
 
   const handleSubmitReport = (e: React.FormEvent) => {
@@ -127,7 +132,8 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
 
   const renderGameSpecs = () => {
     switch (listing.game) {
-      case 'bgmi': {
+      case 'bgmi':
+      case 'pubg': {
         const bgmi = listing.bgmi;
         return (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -166,6 +172,10 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
               <span className="text-sm font-bold text-rose-400 font-mono">{bgmi?.mythicOutfits || 35}+</span>
             </div>
             <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
+              <span className="text-slate-400 block mb-0.5">Total Outfits</span>
+              <span className="text-sm font-bold text-white font-mono">{bgmi?.totalOutfits || 140}+</span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
               <span className="text-slate-400 block mb-0.5">Gun Skins</span>
               <span className="text-sm font-bold text-white font-mono">{bgmi?.gunSkins || 120}+</span>
             </div>
@@ -176,6 +186,12 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
             <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
               <span className="text-slate-400 block mb-0.5">Character ID</span>
               <span className="text-sm font-bold text-slate-300 font-mono">{bgmi?.characterId || 'Verified'}</span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3 col-span-1 sm:col-span-3">
+              <span className="text-slate-400 block mb-0.5">Rare Collections &amp; Sets</span>
+              <span className="text-sm font-bold text-emerald-300">
+                {bgmi?.popularCollections || 'Rare Gun Lab & Mythic Collection'}
+              </span>
             </div>
           </div>
         );
@@ -204,6 +220,18 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
               <span className="text-slate-400 block mb-0.5">Rare Bundles</span>
               <span className="text-sm font-bold text-purple-300">{ff?.rareBundles || 'Sakura S1 + Hip Hop'}</span>
             </div>
+            {ff?.badges && (
+              <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
+                <span className="text-slate-400 block mb-0.5">Elite Pass Badges</span>
+                <span className="text-sm font-bold text-white">{ff.badges}</span>
+              </div>
+            )}
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3 col-span-2">
+              <span className="text-slate-400 block mb-0.5">Collections (Gloo Walls, Emotes &amp; Vault)</span>
+              <span className="text-sm font-bold text-emerald-300">
+                {ff?.collections || 'Rare Gloo Walls, Mythic Emotes & Collector Vault'}
+              </span>
+            </div>
           </div>
         );
       }
@@ -224,12 +252,25 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
               <span className="text-base font-bold text-emerald-400">{val?.serverRegion || 'Mumbai (India)'}</span>
             </div>
             <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3 col-span-2">
-              <span className="text-slate-400 block mb-0.5">Knife & Melee Skins</span>
+              <span className="text-slate-400 block mb-0.5">Knife &amp; Melee Skins</span>
               <span className="text-sm font-bold text-amber-300">{val?.knifeSkins || 'Champions 2023 Butterfly'}</span>
             </div>
             <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
-              <span className="text-slate-400 block mb-0.5">Vandal Skins</span>
-              <span className="text-sm font-bold text-cyan-300">{val?.vandalSkins || 'Prime, Reaver, Kuronami'}</span>
+              <span className="text-slate-400 block mb-0.5">Weapon Skins</span>
+              <span className="text-sm font-bold text-cyan-300">
+                {val?.vandalSkins || 'Prime, Reaver, Kuronami'}
+                {val?.phantomSkins ? ` · ${val.phantomSkins}` : ''}
+              </span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
+              <span className="text-slate-400 block mb-0.5">Radianite Points</span>
+              <span className="text-sm font-bold text-white font-mono">{val?.radiaitePoints ?? 160} RP</span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3 col-span-2">
+              <span className="text-slate-400 block mb-0.5">Skin Collections &amp; Bundles</span>
+              <span className="text-sm font-bold text-purple-300">
+                {val?.collections || 'Exclusive VCT Champions & Premium Bundles'}
+              </span>
             </div>
           </div>
         );
@@ -239,13 +280,17 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
         return (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
             <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
-              <span className="text-slate-400 block mb-0.5">Town Hall Level</span>
-              <span className="text-base font-bold text-amber-400 font-mono">TH {coc?.townHallLevel || 16} Max</span>
+              <span className="text-slate-400 block mb-0.5">Town Hall</span>
+              <span className="text-base font-bold text-amber-400 font-mono">TH {coc?.townHallLevel || 16}</span>
             </div>
             <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
-              <span className="text-slate-400 block mb-0.5">Hero Levels</span>
+              <span className="text-slate-400 block mb-0.5">Builder Hall</span>
+              <span className="text-base font-bold text-cyan-300 font-mono">BH {coc?.builderHallLevel || 10}</span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3 col-span-2">
+              <span className="text-slate-400 block mb-0.5">Hero Levels (BK / AQ / GW / RC)</span>
               <span className="text-sm font-bold text-white font-mono">
-                K{coc?.barbarianKingLevel || 95} / Q{coc?.archerQueenLevel || 95} / W{coc?.grandWardenLevel || 70}
+                K{coc?.barbarianKingLevel || 95} · Q{coc?.archerQueenLevel || 95} · W{coc?.grandWardenLevel || 70} · RC{coc?.royalChampionLevel || 45}
               </span>
             </div>
             <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
@@ -257,6 +302,45 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
               <span className="text-sm font-bold text-cyan-300">
                 {coc?.nameChangeAvailable ? 'Free Available' : '500 Gems'}
               </span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3 col-span-2">
+              <span className="text-slate-400 block mb-0.5">Troop Levels &amp; Lab</span>
+              <span className="text-sm font-bold text-purple-300">
+                {coc?.troopLevels || 'Max War Troops & Lab Upgrades'}
+              </span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3 col-span-2 sm:col-span-4">
+              <span className="text-slate-400 block mb-0.5">Base Progress (Walls &amp; Defenses)</span>
+              <span className="text-sm font-bold text-emerald-300">
+                {coc?.baseProgress || 'Max Defenses, Monolith & Walls Progress'}
+              </span>
+            </div>
+          </div>
+        );
+      }
+      case 'codm': {
+        const codm = listing.codm;
+        return (
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
+              <span className="text-slate-400 block mb-0.5">Account Level</span>
+              <span className="text-base font-bold text-white font-mono">{codm?.accountLevel || 300}</span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
+              <span className="text-slate-400 block mb-0.5">Multiplayer Rank</span>
+              <span className="text-base font-bold text-purple-400">{codm?.multiplayerRank || 'Legendary'}</span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
+              <span className="text-slate-400 block mb-0.5">Battle Royale Rank</span>
+              <span className="text-base font-bold text-amber-400">{codm?.battleRoyaleRank || 'Legendary'}</span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3 col-span-2">
+              <span className="text-slate-400 block mb-0.5">Mythic Weapons</span>
+              <span className="text-sm font-bold text-cyan-300">{codm?.mythicWeapons || 'M13 Morningstar MAX'}</span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-[#07090f] p-3">
+              <span className="text-slate-400 block mb-0.5">Legendary Guns</span>
+              <span className="text-sm font-bold text-emerald-400 font-mono">{codm?.legendaryWeapons || 6}+</span>
             </div>
           </div>
         );
@@ -551,6 +635,13 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
                   </div>
                 </div>
 
+                {offerError && (
+                  <div className="rounded-xl border border-rose-500/50 bg-rose-950/40 p-2.5 text-rose-200 flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+                    <span>{offerError}</span>
+                  </div>
+                )}
+
                 <div>
                   <label className="block font-bold text-slate-300 mb-1">Message to Seller (Optional)</label>
                   <textarea
@@ -572,9 +663,10 @@ export const AccountDetailModal: React.FC<AccountDetailModalProps> = ({
                   </button>
                   <button
                     type="submit"
-                    className="rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 px-5 py-2.5 font-bold text-black hover:from-amber-400 hover:to-amber-500 cursor-pointer"
+                    disabled={isSubmittingOffer}
+                    className="rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 px-5 py-2.5 font-bold text-black hover:from-amber-400 hover:to-amber-500 cursor-pointer disabled:opacity-50"
                   >
-                    Submit Offer
+                    {isSubmittingOffer ? 'Submitting...' : 'Submit Offer'}
                   </button>
                 </div>
               </form>

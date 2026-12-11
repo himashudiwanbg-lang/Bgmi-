@@ -45,9 +45,12 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
   const [accountAge, setAccountAge] = useState('3 Years');
   const [linkedVia, setLinkedVia] = useState('Google Play unlinked, single Twitter link');
 
-  // Screenshots
-  const [screenshots, setScreenshots] = useState<string[]>([
-    '/src/assets/images/glacier_m416_showcase_1796883012021.jpg',
+  // Screenshots (track preview URL + Supabase Storage path)
+  const [screenshotItems, setScreenshotItems] = useState<{ url: string; storagePath: string }[]>([
+    {
+      url: '/src/assets/images/glacier_m416_showcase_1796883012021.jpg',
+      storagePath: '/src/assets/images/glacier_m416_showcase_1796883012021.jpg',
+    },
   ]);
   const [customImageUrl, setCustomImageUrl] = useState('');
 
@@ -108,6 +111,7 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
 
   // Status & Submit
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [createdListing, setCreatedListing] = useState<GamingListing | null>(null);
 
   const availablePresets = [
@@ -119,20 +123,21 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
   ];
 
   const handleAddPreset = (url: string) => {
-    if (!screenshots.includes(url)) {
-      setScreenshots([...screenshots, url]);
+    if (!screenshotItems.some((item) => item.url === url)) {
+      setScreenshotItems([...screenshotItems, { url, storagePath: url }]);
     }
   };
 
   const handleAddCustomUrl = () => {
-    if (customImageUrl.trim() && !screenshots.includes(customImageUrl.trim())) {
-      setScreenshots([...screenshots, customImageUrl.trim()]);
+    const trimmed = customImageUrl.trim();
+    if (trimmed && !screenshotItems.some((item) => item.url === trimmed)) {
+      setScreenshotItems([...screenshotItems, { url: trimmed, storagePath: trimmed }]);
       setCustomImageUrl('');
     }
   };
 
   const handleRemoveScreenshot = (index: number) => {
-    setScreenshots(screenshots.filter((_, i) => i !== index));
+    setScreenshotItems(screenshotItems.filter((_, i) => i !== index));
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -147,16 +152,19 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
     setIsUploadingImage(true);
     setUploadError(null);
 
-    const uploadedUrls: string[] = [];
+    const uploadedItems: { url: string; storagePath: string }[] = [];
     try {
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         const res = await SupabaseStorageService.uploadListingImage(file, currentUser.uid);
         if (res.url) {
-          uploadedUrls.push(res.url);
+          uploadedItems.push({
+            url: res.url,
+            storagePath: res.isMock ? res.url : res.path,
+          });
         }
       }
-      setScreenshots((prev) => [...prev, ...uploadedUrls]);
+      setScreenshotItems((prev) => [...prev, ...uploadedItems]);
     } catch (err: any) {
       setUploadError(err.message || 'Image upload failed. Allowed formats: JPG, PNG, WEBP (Max 5MB).');
     } finally {
@@ -167,15 +175,31 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
     }
   };
 
+  const containsSensitiveCredentials = (text: string): boolean => {
+    const sensitivePattern =
+      /\b(password\s*[:=]|pass\s*[:=]|otp\s*[:=]?\s*\d{4,8}|recovery\s*code|backup\s*code|2fa\s*code|secret\s*key)\b/i;
+    return sensitivePattern.test(text);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
+
     if (!currentUser) {
       onOpenAuthModal();
       return;
     }
 
-    if (!title.trim() || !price) {
-      alert('Please fill out the account title and price.');
+    if (!title.trim() || !price || Number(price) < 100) {
+      setSubmitError('Please enter a valid account title and asking price (minimum ₹100).');
+      return;
+    }
+
+    const combinedText = `${title} ${description} ${linkedVia}`;
+    if (containsSensitiveCredentials(combinedText)) {
+      setSubmitError(
+        'Security Alert: Never include account passwords, OTPs, 2FA codes, or recovery codes in a listing.'
+      );
       return;
     }
 
@@ -191,6 +215,15 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
       other: 'Other Games',
     };
 
+    const finalScreenshots =
+      screenshotItems.length > 0
+        ? screenshotItems.map((item) => item.url)
+        : ['/src/assets/images/glacier_m416_showcase_1796883012021.jpg'];
+    const finalStoragePaths =
+      screenshotItems.length > 0
+        ? screenshotItems.map((item) => item.storagePath)
+        : ['/src/assets/images/glacier_m416_showcase_1796883012021.jpg'];
+
     const newListingPayload: any = {
       game: selectedGame,
       gameTitle: gameNames[selectedGame],
@@ -198,7 +231,7 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
       price: Number(price),
       originalPrice: originalPrice ? Number(originalPrice) : undefined,
       description: description.trim() || `Verified ${gameNames[selectedGame]} account listed on GAMING STORE.`,
-      screenshots: screenshots.length > 0 ? screenshots : ['/src/assets/images/glacier_m416_showcase_1796883012021.jpg'],
+      screenshots: finalScreenshots,
       accountAge,
       status: 'pending_approval',
       isFeatured: false,
@@ -277,11 +310,11 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
     }
 
     try {
-      const created = await SupabaseMarketplaceService.createListing(newListingPayload);
+      const created = await SupabaseMarketplaceService.createListing(newListingPayload, finalStoragePaths);
       setCreatedListing(created);
       onListingCreated(created);
-    } catch (err) {
-      console.error('Error submitting listing:', err);
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Unable to submit listing right now. Please sign in and try again.');
     } finally {
       setIsSubmitting(false);
     }
@@ -506,6 +539,24 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
                   />
                 </div>
                 <div>
+                  <label className="block text-slate-400 mb-1">Total Outfits</label>
+                  <input
+                    type="number"
+                    value={bgmiOutfits}
+                    onChange={(e) => setBgmiOutfits(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block text-slate-400 mb-1">Vehicle Skins Count</label>
+                  <input
+                    type="number"
+                    value={bgmiVehicles}
+                    onChange={(e) => setBgmiVehicles(Number(e.target.value))}
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono"
+                  />
+                </div>
+                <div>
                   <label className="block text-slate-400 mb-1">Rank K/D Ratio</label>
                   <input
                     type="number"
@@ -513,6 +564,16 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
                     value={bgmiKd}
                     onChange={(e) => setBgmiKd(Number(e.target.value))}
                     className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white font-mono"
+                  />
+                </div>
+                <div className="sm:col-span-2 lg:col-span-3">
+                  <label className="block text-slate-400 mb-1">Collections &amp; Rare Sets</label>
+                  <input
+                    type="text"
+                    value={bgmiCollections}
+                    onChange={(e) => setBgmiCollections(e.target.value)}
+                    placeholder="e.g. Godzilla AWM, Pharaoh Set, Lamborghini, Fool M416"
+                    className="w-full rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-white"
                   />
                 </div>
               </div>
@@ -692,21 +753,35 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">King / Queen Level</label>
-                  <div className="flex gap-2">
+                  <label className="block text-slate-400 mb-1">Hero Levels (BK / AQ / GW / RC)</label>
+                  <div className="grid grid-cols-4 gap-1.5">
                     <input
                       type="number"
                       placeholder="BK"
                       value={cocKing}
                       onChange={(e) => setCocKing(Number(e.target.value))}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-white font-mono"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-1.5 py-2 text-white font-mono text-center"
                     />
                     <input
                       type="number"
                       placeholder="AQ"
                       value={cocQueen}
                       onChange={(e) => setCocQueen(Number(e.target.value))}
-                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-2 py-2 text-white font-mono"
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-1.5 py-2 text-white font-mono text-center"
+                    />
+                    <input
+                      type="number"
+                      placeholder="GW"
+                      value={cocWarden}
+                      onChange={(e) => setCocWarden(Number(e.target.value))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-1.5 py-2 text-white font-mono text-center"
+                    />
+                    <input
+                      type="number"
+                      placeholder="RC"
+                      value={cocRc}
+                      onChange={(e) => setCocRc(Number(e.target.value))}
+                      className="w-full rounded-lg border border-slate-700 bg-slate-900 px-1.5 py-2 text-white font-mono text-center"
                     />
                   </div>
                 </div>
@@ -867,7 +942,7 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
                   Upload genuine account screenshots showcasing your inventory, rank, and collection.
                 </p>
               </div>
-              <span className="text-slate-400 font-mono self-start sm:self-auto">{screenshots.length} Images Attached</span>
+              <span className="text-slate-400 font-mono self-start sm:self-auto">{screenshotItems.length} Images Attached</span>
             </div>
 
             {/* Upload Error Banner */}
@@ -911,9 +986,9 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
 
             {/* Current Screenshots Grid */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {screenshots.map((s, idx) => (
+              {screenshotItems.map((s, idx) => (
                 <div key={idx} className="relative aspect-[16/10] rounded-xl overflow-hidden border border-slate-700 group bg-black">
-                  <img src={s} alt={`Proof ${idx + 1}`} className="h-full w-full object-cover" />
+                  <img src={s.url} alt={`Proof ${idx + 1}`} className="h-full w-full object-cover" />
                   {idx === 0 && (
                     <span className="absolute bottom-1.5 left-1.5 rounded bg-emerald-500/90 px-1.5 py-0.5 text-[9px] font-black text-black">
                       ★ COVER
@@ -985,11 +1060,18 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
             </p>
           </div>
 
+          {submitError && (
+            <div className="rounded-xl border border-rose-500/50 bg-rose-950/40 p-4 text-xs text-rose-200 flex items-start gap-2.5">
+              <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>{submitError}</span>
+            </div>
+          )}
+
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={isSubmitting}
-            className="w-full rounded-xl bg-emerald-500 py-3.5 text-sm font-black text-black hover:bg-emerald-400 transition-all shadow-[0_0_20px_rgba(16,185,129,0.35)] cursor-pointer flex items-center justify-center gap-2"
+            disabled={isSubmitting || isUploadingImage}
+            className="w-full rounded-xl bg-emerald-500 py-3.5 text-sm font-black text-black hover:bg-emerald-400 transition-all shadow-[0_0_20px_rgba(16,185,129,0.35)] cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
           >
             <span>{isSubmitting ? 'Publishing Listing...' : 'Submit Account for Verification & Sale'}</span>
             <ArrowRight className="h-4 w-4" />

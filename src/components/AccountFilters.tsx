@@ -7,7 +7,7 @@ interface AccountFiltersProps {
   onChange: (updated: Partial<MultiGameFilterState>) => void;
   onReset: () => void;
   totalResults: number;
-  availableSellers?: { email: string; name: string }[];
+  availableSellers?: { id: string; name: string }[];
 }
 
 export const AccountFilters: React.FC<AccountFiltersProps> = ({
@@ -188,8 +188,8 @@ export const AccountFilters: React.FC<AccountFiltersProps> = ({
           >
             <option value="all">All Verified Stores (Marketplace)</option>
             {availableSellers.map((s) => (
-              <option key={s.email} value={s.email}>
-                {s.name} ({s.email.split('@')[0]})
+              <option key={s.id} value={s.id}>
+                {s.name}
               </option>
             ))}
           </select>

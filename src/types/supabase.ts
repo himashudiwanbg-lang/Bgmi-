@@ -283,6 +283,288 @@ export interface Database {
           created_at?: string;
         };
       };
+      listing_images: {
+        Row: {
+          id: string;
+          listing_id: string;
+          image_url: string;
+          storage_path: string | null;
+          display_order: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          listing_id: string;
+          image_url: string;
+          storage_path?: string | null;
+          display_order?: number;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          listing_id?: string;
+          image_url?: string;
+          storage_path?: string | null;
+          display_order?: number;
+          created_at?: string;
+        };
+      };
+      wishlists: {
+        Row: {
+          id: string;
+          user_id: string;
+          listing_id: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          listing_id: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          listing_id?: string;
+          created_at?: string;
+        };
+      };
+      conversations: {
+        Row: {
+          id: string;
+          listing_id: string;
+          buyer_id: string;
+          seller_id: string;
+          last_message: string | null;
+          last_message_at: string;
+          buyer_unread_count: number;
+          seller_unread_count: number;
+          status: 'active' | 'blocked' | 'archived';
+          blocked_by: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          listing_id: string;
+          buyer_id: string;
+          seller_id: string;
+          last_message?: string | null;
+          last_message_at?: string;
+          buyer_unread_count?: number;
+          seller_unread_count?: number;
+          status?: 'active' | 'blocked' | 'archived';
+          blocked_by?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          listing_id?: string;
+          buyer_id?: string;
+          seller_id?: string;
+          last_message?: string | null;
+          last_message_at?: string;
+          buyer_unread_count?: number;
+          seller_unread_count?: number;
+          status?: 'active' | 'blocked' | 'archived';
+          blocked_by?: string | null;
+          created_at?: string;
+        };
+      };
+      offers: {
+        Row: {
+          id: string;
+          listing_id: string;
+          buyer_id: string;
+          seller_id: string;
+          offer_price: number;
+          status: 'pending' | 'accepted' | 'rejected' | 'withdrawn' | 'expired';
+          message: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          listing_id: string;
+          buyer_id: string;
+          seller_id: string;
+          offer_price: number;
+          status?: 'pending' | 'accepted' | 'rejected' | 'withdrawn' | 'expired';
+          message?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          listing_id?: string;
+          buyer_id?: string;
+          seller_id?: string;
+          offer_price?: number;
+          status?: 'pending' | 'accepted' | 'rejected' | 'withdrawn' | 'expired';
+          message?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+      };
+      offer_events: {
+        Row: {
+          id: string;
+          offer_id: string;
+          actor_id: string;
+          actor_role: 'buyer' | 'seller' | 'admin';
+          previous_status: string | null;
+          new_status: string;
+          note: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          offer_id: string;
+          actor_id: string;
+          actor_role: 'buyer' | 'seller' | 'admin';
+          previous_status?: string | null;
+          new_status: string;
+          note?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          offer_id?: string;
+          actor_id?: string;
+          actor_role?: 'buyer' | 'seller' | 'admin';
+          previous_status?: string | null;
+          new_status?: string;
+          note?: string | null;
+          created_at?: string;
+        };
+      };
+      notifications: {
+        Row: {
+          id: string;
+          user_id: string;
+          title: string;
+          message: string;
+          type: 'offer' | 'message' | 'order' | 'listing' | 'system';
+          link_url: string | null;
+          is_read: boolean;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          title: string;
+          message: string;
+          type?: 'offer' | 'message' | 'order' | 'listing' | 'system';
+          link_url?: string | null;
+          is_read?: boolean;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          title?: string;
+          message?: string;
+          type?: 'offer' | 'message' | 'order' | 'listing' | 'system';
+          link_url?: string | null;
+          is_read?: boolean;
+          created_at?: string;
+        };
+      };
+      reviews: {
+        Row: {
+          id: string;
+          order_id: string | null;
+          listing_id: string | null;
+          buyer_id: string;
+          seller_id: string;
+          rating: number;
+          comment: string;
+          game_bought: string | null;
+          is_verified_purchase: boolean;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          order_id?: string | null;
+          listing_id?: string | null;
+          buyer_id: string;
+          seller_id: string;
+          rating: number;
+          comment: string;
+          game_bought?: string | null;
+          is_verified_purchase?: boolean;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          order_id?: string | null;
+          listing_id?: string | null;
+          buyer_id?: string;
+          seller_id?: string;
+          rating?: number;
+          comment?: string;
+          game_bought?: string | null;
+          is_verified_purchase?: boolean;
+          created_at?: string;
+        };
+      };
+      user_blocks: {
+        Row: {
+          id: string;
+          blocker_id: string;
+          blocked_id: string;
+          reason: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          blocker_id: string;
+          blocked_id: string;
+          reason?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          blocker_id?: string;
+          blocked_id?: string;
+          reason?: string | null;
+          created_at?: string;
+        };
+      };
+      user_reports: {
+        Row: {
+          id: string;
+          reporter_id: string;
+          reported_user_id: string;
+          conversation_id: string | null;
+          listing_id: string | null;
+          reason: string;
+          details: string | null;
+          status: 'pending_review' | 'reviewed' | 'action_taken' | 'dismissed';
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          reporter_id: string;
+          reported_user_id: string;
+          conversation_id?: string | null;
+          listing_id?: string | null;
+          reason: string;
+          details?: string | null;
+          status?: 'pending_review' | 'reviewed' | 'action_taken' | 'dismissed';
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          reporter_id?: string;
+          reported_user_id?: string;
+          conversation_id?: string | null;
+          listing_id?: string | null;
+          reason?: string;
+          details?: string | null;
+          status?: 'pending_review' | 'reviewed' | 'action_taken' | 'dismissed';
+          created_at?: string;
+        };
+      };
     };
   };
 }

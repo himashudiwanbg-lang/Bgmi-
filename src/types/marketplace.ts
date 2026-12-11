@@ -143,6 +143,17 @@ export interface Order {
   sellerName?: string;
 }
 
+export interface OfferHistoryEvent {
+  id: string;
+  offerId: string;
+  actorId: string;
+  actorName: string;
+  previousStatus?: string | null;
+  newStatus: 'pending' | 'accepted' | 'declined' | 'countered' | 'withdrawn';
+  note?: string;
+  createdAt: string;
+}
+
 export interface Offer {
   id: string;
   listingId: string;
@@ -150,26 +161,31 @@ export interface Offer {
   game: GameType;
   listingPrice: number;
   offeredPrice: number;
+  buyerId?: string;
   buyerEmail: string;
   buyerName: string;
+  sellerId?: string;
   sellerEmail: string;
   sellerName: string;
   message: string;
-  status: 'pending' | 'accepted' | 'declined' | 'countered';
+  status: 'pending' | 'accepted' | 'declined' | 'countered' | 'withdrawn';
   counterPrice?: number;
   createdAt: string;
+  updatedAt?: string;
+  history?: OfferHistoryEvent[];
 }
 
 export interface ChatMessage {
   id: string;
   conversationId: string;
+  senderId?: string;
   senderEmail: string;
   senderName: string;
   text: string;
   timestamp: string;
   isOffer?: boolean;
   offerAmount?: number;
-  offerStatus?: 'pending' | 'accepted' | 'declined';
+  offerStatus?: 'pending' | 'accepted' | 'declined' | 'withdrawn';
   attachmentUrl?: string;
 }
 
@@ -179,8 +195,10 @@ export interface Conversation {
   listingTitle: string;
   listingPrice: number;
   game: GameType;
+  buyerId?: string;
   buyerEmail: string;
   buyerName: string;
+  sellerId?: string;
   sellerEmail: string;
   sellerName: string;
   lastMessage: string;
@@ -188,6 +206,18 @@ export interface Conversation {
   buyerUnread: number;
   sellerUnread: number;
   status: 'active' | 'blocked' | 'reported';
+  blockedBy?: string | null;
+  createdAt: string;
+}
+
+export interface AppNotification {
+  id: string;
+  userId: string;
+  title: string;
+  message: string;
+  type: 'offer' | 'chat' | 'order' | 'listing' | 'system';
+  link?: string;
+  isRead: boolean;
   createdAt: string;
 }
 
@@ -221,6 +251,10 @@ export interface ListingReport {
 
 export interface Review {
   id: string;
+  orderId?: string;
+  listingId?: string;
+  buyerId?: string;
+  sellerId?: string;
   author: string;
   rating: number;
   comment: string;
