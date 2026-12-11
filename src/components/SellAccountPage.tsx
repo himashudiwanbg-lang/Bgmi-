@@ -129,8 +129,20 @@ export const SellAccountPage: React.FC<SellAccountPageProps> = ({
   };
 
   const handleAddCustomUrl = () => {
+    setUploadError(null);
     const trimmed = customImageUrl.trim();
-    if (trimmed && !screenshotItems.some((item) => item.url === trimmed)) {
+    if (!trimmed) return;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        setUploadError('Invalid image URL: only https:// or http:// image links are allowed.');
+        return;
+      }
+    } catch {
+      setUploadError('Please enter a valid https:// image URL.');
+      return;
+    }
+    if (!screenshotItems.some((item) => item.url === trimmed)) {
       setScreenshotItems([...screenshotItems, { url: trimmed, storagePath: trimmed }]);
       setCustomImageUrl('');
     }

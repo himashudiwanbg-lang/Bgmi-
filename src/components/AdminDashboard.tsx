@@ -93,18 +93,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     linkedVia: 'Twitter only',
   });
 
-  // Load data on mount & user switch
+  // Load data on mount & user switch directly from Supabase
   const loadDashboardData = async () => {
-    const [allListings, allScams, allUsers] = await Promise.all([
-      SupabaseMarketplaceService.getListings(),
-      Promise.resolve(MarketplaceStore.getAllScamReports()),
-      Promise.resolve(MarketplaceStore.getAllUsers()),
-    ]);
-    const allOrders = MarketplaceStore.getOrders(activeUser.email);
-    setListings(allListings);
-    setScamReports(allScams);
-    setUsers(allUsers);
-    setOrders(allOrders);
+    try {
+      const [allListings, allScams, allUsers, allOrders] = await Promise.all([
+        SupabaseMarketplaceService.getListings(),
+        SupabaseMarketplaceService.getScamReports(),
+        SupabaseMarketplaceService.getAdminUsers(),
+        SupabaseMarketplaceService.getAdminOrders(activeUser.email),
+      ]);
+      setListings(allListings);
+      setScamReports(allScams);
+      setUsers(allUsers);
+      setOrders(allOrders);
+    } catch (err: any) {
+      setAdminError(err?.message || 'Failed to load admin records.');
+    }
   };
 
   React.useEffect(() => {
@@ -252,37 +256,66 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  // Moderate Scam Report
+  // Moderate Scam Report (persists to Supabase public.scam_reports)
   const handleModerateScam = async (reportId: string, status: 'verified' | 'rejected') => {
-    MarketplaceStore.moderateScamReport(
-      reportId,
-      status,
-      status === 'verified' ? 'Verified and added to Scammer Wall by Admin' : 'Dismissed after review'
-    );
-    await loadDashboardData();
-    if (onNotification) onNotification(`Scam report updated to: ${status.toUpperCase()}`);
+    setAdminError(null);
+    try {
+      await SupabaseMarketplaceService.moderateScamReport(
+        reportId,
+        status,
+        status === 'verified' ? 'Verified and added to Scammer Wall by Admin' : 'Dismissed after review'
+      );
+      await loadDashboardData();
+      if (onNotification) onNotification(`Scam report updated to: ${status.toUpperCase()}`);
+    } catch (err: any) {
+      setAdminError(err?.message || 'Failed to update scam report.');
+    }
   };
 
-  // Toggle User Verified Badge
-  const handleToggleUserVerification = (email: string, currentBadge: boolean) => {
-    MarketplaceStore.toggleUserVerification(email, !currentBadge);
-    setUsers(MarketplaceStore.getAllUsers());
-    if (onNotification) onNotification(`Updated seller verification badge for ${email}`);
+  // Toggle User Verified Badge (persists to Supabase public.profiles)
+  const handleToggleUserVerification = async (user: UserAccountProfile) => {
+    setAdminError(null);
+    try {
+      await SupabaseMarketplaceService.updateUserModeration(user.uid, user.email, {
+        verificationBadge: !user.verificationBadge,
+      });
+      await loadDashboardData();
+      if (onNotification) onNotification(`Updated seller verification badge for ${user.storeName || user.name}`);
+    } catch (err: any) {
+      setAdminError(err?.message || 'Failed to update seller verification badge.');
+    }
   };
 
-  // Set User Status
-  const handleSetUserStatus = (email: string, status: 'active' | 'suspended' | 'banned') => {
-    MarketplaceStore.setUserStatus(email, status);
-    setUsers(MarketplaceStore.getAllUsers());
-    if (onNotification) onNotification(`User ${email} status set to: ${status.toUpperCase()}`);
+  // Set User Status (persists to Supabase public.profiles)
+  const handleSetUserStatus = async (
+    user: UserAccountProfile,
+    status: 'active' | 'suspended' | 'banned'
+  ) => {
+    setAdminError(null);
+    try {
+      await SupabaseMarketplaceService.updateUserModeration(user.uid, user.email, { status });
+      await loadDashboardData();
+      if (onNotification) onNotification(`User ${user.storeName || user.name} status set to: ${status.toUpperCase()}`);
+    } catch (err: any) {
+      setAdminError(err?.message || 'Failed to update user status.');
+    }
   };
 
-  // Update Order Escrow Status
-  const handleUpdateOrderStatus = (orderId: string, status: OrderStatus, paymentStatus?: PaymentStatus) => {
-    MarketplaceStore.updateOrderStatus(orderId, status, paymentStatus);
-    setOrders(MarketplaceStore.getOrders(activeUser.email));
-    onRefreshData();
-    if (onNotification) onNotification(`Order #${orderId} status updated to: ${status}`);
+  // Update Order Escrow Status (persists to Supabase public.orders)
+  const handleUpdateOrderStatus = async (
+    orderId: string,
+    status: OrderStatus,
+    paymentStatus?: PaymentStatus
+  ) => {
+    setAdminError(null);
+    try {
+      await SupabaseMarketplaceService.updateOrderStatus(orderId, status, paymentStatus);
+      await loadDashboardData();
+      onRefreshData();
+      if (onNotification) onNotification(`Order #${orderId} status updated to: ${status}`);
+    } catch (err: any) {
+      setAdminError(err?.message || 'Failed to update order status.');
+    }
   };
 
   // Save / Create Listing
@@ -374,19 +407,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             </div>
           </div>
 
-          {/* Quick Account Switcher for convenience */}
           <div className="flex items-center gap-2">
-            {!isSuperAdmin && (
-              <button
-                onClick={() => handleEmailLogin(undefined, SUPER_ADMIN_EMAIL)}
-                className="rounded-lg bg-amber-500/20 border border-amber-500/40 px-2.5 py-1 text-xs font-bold text-amber-300 hover:bg-amber-500/30"
-              >
-                Switch to Super Admin
-              </button>
-            )}
             <button
               onClick={onClose}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
@@ -895,10 +919,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 font-sans">
                     {users.map((u) => (
-                      <tr key={u.email} className="hover:bg-slate-900/40">
+                      <tr key={u.uid || u.email} className="hover:bg-slate-900/40">
                         <td className="p-3">
                           <div className="font-bold text-white">{u.storeName || u.name}</div>
-                          <div className="text-[11px] font-mono text-slate-500">{u.email}</div>
+                          <div className="text-[11px] font-mono text-slate-500">{u.email || u.uid}</div>
                         </td>
                         <td className="p-3 uppercase font-mono font-bold text-slate-400">{u.role}</td>
                         <td className="p-3">
@@ -925,7 +949,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <td className="p-3 text-right">
                           <div className="flex items-center justify-end gap-2">
                             <button
-                              onClick={() => handleToggleUserVerification(u.email, u.verificationBadge)}
+                              onClick={() => handleToggleUserVerification(u)}
                               className={`rounded px-2.5 py-1 text-[11px] font-bold border transition-colors ${
                                 u.verificationBadge
                                   ? 'border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
@@ -936,7 +960,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             </button>
                             <button
                               onClick={() =>
-                                handleSetUserStatus(u.email, u.status === 'active' ? 'suspended' : 'active')
+                                handleSetUserStatus(u, u.status === 'active' ? 'suspended' : 'active')
                               }
                               className={`rounded px-2.5 py-1 text-[11px] font-bold border transition-colors ${
                                 u.status === 'active'

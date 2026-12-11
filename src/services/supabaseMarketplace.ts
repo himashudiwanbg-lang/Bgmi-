@@ -1,4 +1,9 @@
-import { getSupabase } from '../lib/supabase.ts';
+import {
+  getSupabase,
+  getSupabaseCredentials,
+  clearManualSupabaseCredentials,
+  setSupabaseConnectionError,
+} from '../lib/supabase.ts';
 import { GamingListing, Order, ChatMessage, ScamReport, GameType } from '../types/marketplace.ts';
 import { MarketplaceStore } from './marketplaceStore.ts';
 
@@ -57,9 +62,26 @@ export class SupabaseMarketplaceService {
         .order('created_at', { ascending: false });
 
       if (error) {
-        console.warn('Supabase getListings error:', error.message);
+        const msg = error.message || '';
+        const isNetworkError =
+          msg.toLowerCase().includes('failed to fetch') ||
+          msg.toLowerCase().includes('networkerror') ||
+          msg.toLowerCase().includes('load failed');
+
+        if (isNetworkError) {
+          setSupabaseConnectionError(
+            'Saved Supabase URL could not be reached (project may be paused or URL invalid). Reconnect in Settings.'
+          );
+          // If the unreachable URL came from stale browser localStorage, clear it so the app runs cleanly
+          if (getSupabaseCredentials().source === 'localStorage') {
+            clearManualSupabaseCredentials();
+          }
+        } else {
+          setSupabaseConnectionError(msg);
+        }
         return MarketplaceStore.getListings();
       }
+      setSupabaseConnectionError(null);
 
       const gameLabels: Record<string, string> = {
         bgmi: 'BGMI',
@@ -117,8 +139,15 @@ export class SupabaseMarketplaceService {
           codm: row.codm_attributes || undefined,
         };
       });
-    } catch (err) {
-      console.warn('Supabase getListings exception:', err);
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to connect to Supabase.';
+      setSupabaseConnectionError(msg);
+      if (
+        msg.toLowerCase().includes('failed to fetch') &&
+        getSupabaseCredentials().source === 'localStorage'
+      ) {
+        clearManualSupabaseCredentials();
+      }
       return MarketplaceStore.getListings();
     }
   }
@@ -348,17 +377,23 @@ export class SupabaseMarketplaceService {
 
       if (uid && uuidRegex.test(uid) && uuidRegex.test(listingId)) {
         if (isAlreadySaved) {
-          await supabase
+          const { error } = await supabase
             .from('wishlists')
             .delete()
             .eq('user_id', uid)
             .eq('listing_id', listingId);
+          if (error) {
+            throw new Error(error.message || 'Unable to remove item from wishlist.');
+          }
           return currentWishlist.filter((id) => id !== listingId);
         } else {
-          await supabase.from('wishlists').insert({
+          const { error } = await supabase.from('wishlists').insert({
             user_id: uid,
             listing_id: listingId,
           });
+          if (error) {
+            throw new Error(error.message || 'Unable to save item to wishlist.');
+          }
           return [...currentWishlist, listingId];
         }
       }
@@ -369,7 +404,8 @@ export class SupabaseMarketplaceService {
   }
 
   /**
-   * Create Escrow Order
+   * Create Escrow Order via server-side create_escrow_order RPC (uses authentic auth.uid()
+   * as buyer_id and authoritative DB price; prevents self-purchase & price tampering).
    */
   static async createOrder(orderData: Omit<Order, 'id' | 'createdAt' | 'updatedAt'>): Promise<Order> {
     const supabase = getSupabase();
@@ -377,14 +413,61 @@ export class SupabaseMarketplaceService {
       return MarketplaceStore.createOrder(orderData);
     }
 
-    const orderRef = `GS-ORD-${Math.floor(10000 + Math.random() * 90000)}`;
+    const { data: sessionData } = await supabase.auth.getSession();
+    const buyerUuid = sessionData.session?.user?.id;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+    if (!buyerUuid || !uuidRegex.test(buyerUuid)) {
+      throw new Error('Please sign in with your Supabase account before placing an escrow order.');
+    }
+    if (buyerUuid === orderData.sellerId) {
+      throw new Error('You cannot purchase your own listing.');
+    }
+
+    // Primary: server-side SECURITY DEFINER RPC atomically verifies price, creates order, and marks listing sold
+    if (uuidRegex.test(orderData.listingId)) {
+      const { data: rpcOrder, error: rpcError } = await (supabase as any).rpc('create_escrow_order', {
+        p_listing_id: orderData.listingId,
+        p_customer_name: orderData.customerName,
+        p_customer_email: orderData.customerEmail,
+        p_customer_phone: orderData.customerPhone,
+        p_in_game_ign: orderData.customerInGameIgn || 'Player_IGN',
+        p_payment_method: orderData.paymentMethod,
+        p_transaction_id: orderData.transactionId,
+        p_notes: orderData.notes || '',
+      });
+
+      if (!rpcError && rpcOrder) {
+        return {
+          ...orderData,
+          id: rpcOrder.order_reference || rpcOrder.id,
+          price: Number(rpcOrder.price) || orderData.price,
+          paymentStatus: rpcOrder.payment_status,
+          orderStatus: rpcOrder.order_status,
+          createdAt: rpcOrder.created_at,
+          updatedAt: rpcOrder.updated_at,
+        };
+      }
+
+      // Propagate authorization or availability errors immediately
+      if (
+        rpcError &&
+        (rpcError.message.includes('cannot purchase') ||
+          rpcError.message.includes('no longer available') ||
+          rpcError.message.includes('Authentication required'))
+      ) {
+        throw new Error(rpcError.message);
+      }
+    }
+
+    // Fallback direct INSERT with authenticated buyer_id (if RPC migration not yet applied)
+    const orderRef = `GS-ORD-${Math.floor(10000 + Math.random() * 90000)}`;
     const { data, error } = await supabase
       .from('orders')
       .insert({
         order_reference: orderRef,
         listing_id: orderData.listingId,
-        buyer_id: orderData.sellerId, // fallback mapping if buyer_id not known
+        buyer_id: buyerUuid,
         seller_id: orderData.sellerId,
         price: orderData.price,
         customer_name: orderData.customerName,
@@ -392,28 +475,301 @@ export class SupabaseMarketplaceService {
         customer_phone: orderData.customerPhone,
         in_game_ign: orderData.customerInGameIgn,
         payment_method: orderData.paymentMethod,
-        payment_status: orderData.paymentStatus,
-        order_status: orderData.orderStatus,
+        payment_status: 'pending',
+        order_status: 'verification_pending',
         transaction_id: orderData.transactionId,
         notes: orderData.notes,
       })
       .select()
       .single();
 
-    if (error) {
-      console.warn('Supabase order insert error, using local fallback:', error);
-      return MarketplaceStore.createOrder(orderData);
+    if (error || !data) {
+      throw new Error(error?.message || 'Unable to place escrow order in Supabase.');
     }
-
-    // Mark listing as sold
-    await supabase.from('listings').update({ status: 'sold' }).eq('id', orderData.listingId);
 
     return {
       ...orderData,
       id: data.order_reference || data.id,
+      paymentStatus: data.payment_status,
+      orderStatus: data.order_status,
       createdAt: data.created_at,
       updatedAt: data.updated_at,
     };
+  }
+
+  /**
+   * Fetch Scam Reports from Supabase public.scam_reports (RLS enforces public sees verified,
+   * reporters see own, admins see all).
+   */
+  static async getScamReports(): Promise<ScamReport[]> {
+    const supabase = getSupabase();
+    if (!supabase) {
+      return MarketplaceStore.getAllScamReports();
+    }
+
+    const { data, error } = await supabase
+      .from('scam_reports')
+      .select('*')
+      .order('created_at', { ascending: false });
+
+    if (error || !data) {
+      return MarketplaceStore.getAllScamReports();
+    }
+
+    return data.map((row: any) => ({
+      id: row.id,
+      reportedUsername: row.reported_username,
+      reportedContact: row.reported_contact,
+      game: (row.game || 'bgmi') as GameType,
+      description: row.description,
+      evidenceDetails: row.evidence_details || '',
+      screenshotUrls: row.screenshot_urls || [],
+      reporterEmail: row.reporter_email || '',
+      reporterName: row.reporter_name || 'Community Member',
+      status: row.status,
+      adminNotes: row.admin_notes || undefined,
+      verifiedAt: row.verified_at || undefined,
+      createdAt: row.created_at,
+    }));
+  }
+
+  /**
+   * Submit a new Scam Report (always starts as pending_review)
+   */
+  static async submitScamReport(
+    report: Omit<ScamReport, 'id' | 'status' | 'createdAt'>
+  ): Promise<ScamReport> {
+    const supabase = getSupabase();
+    if (!supabase) {
+      return MarketplaceStore.submitScamReport(report);
+    }
+
+    const { data: sessionData } = await supabase.auth.getSession();
+    const uid = sessionData.session?.user?.id || null;
+
+    const { data, error } = await supabase
+      .from('scam_reports')
+      .insert({
+        reported_username: report.reportedUsername.trim().slice(0, 120),
+        reported_contact: report.reportedContact.trim().slice(0, 160),
+        game: report.game,
+        description: report.description.trim().slice(0, 1000),
+        evidence_details: (report.evidenceDetails || '').trim().slice(0, 1000) || null,
+        screenshot_urls: report.screenshotUrls || [],
+        reporter_id: uid,
+        reporter_email: report.reporterEmail.trim().slice(0, 160),
+        reporter_name: (report.reporterName || 'Community Member').trim().slice(0, 120),
+        status: 'pending_review',
+      })
+      .select()
+      .single();
+
+    if (error || !data) {
+      throw new Error(error?.message || 'Failed to submit scam report.');
+    }
+
+    return {
+      id: data.id,
+      reportedUsername: data.reported_username,
+      reportedContact: data.reported_contact,
+      game: data.game as GameType,
+      description: data.description,
+      evidenceDetails: data.evidence_details || '',
+      screenshotUrls: data.screenshot_urls || [],
+      reporterEmail: data.reporter_email,
+      reporterName: data.reporter_name || 'Community Member',
+      status: data.status,
+      createdAt: data.created_at,
+    };
+  }
+
+  /**
+   * Admin: Moderate Scam Report in Supabase (enforced by is_admin() RLS)
+   */
+  static async moderateScamReport(
+    reportId: string,
+    status: 'verified' | 'rejected',
+    adminNotes: string
+  ): Promise<void> {
+    const supabase = getSupabase();
+    if (supabase) {
+      const { error } = await supabase
+        .from('scam_reports')
+        .update({
+          status,
+          admin_notes: adminNotes,
+          verified_at: status === 'verified' ? new Date().toISOString() : null,
+        })
+        .eq('id', reportId);
+
+      if (error) {
+        throw new Error(error.message || 'Admin permission required to moderate scam reports.');
+      }
+      return;
+    }
+    MarketplaceStore.moderateScamReport(reportId, status, adminNotes);
+  }
+
+  /**
+   * Admin: Fetch user directory via server-verified get_admin_profiles RPC
+   */
+  static async getAdminUsers(): Promise<any[]> {
+    const supabase = getSupabase();
+    if (!supabase) {
+      return MarketplaceStore.getAllUsers();
+    }
+
+    const { data: rpcUsers, error: rpcErr } = await (supabase as any).rpc('get_admin_profiles');
+    if (!rpcErr && Array.isArray(rpcUsers)) {
+      return rpcUsers.map((row: any) => ({
+        uid: row.id,
+        email: row.email || '',
+        name: row.full_name || row.email?.split('@')[0] || 'Member',
+        storeName: row.store_name || 'Gaming Store Member',
+        phone: row.phone || '',
+        role: row.role || 'user',
+        verified: Boolean(row.is_verified),
+        verificationBadge: Boolean(row.verification_badge),
+        rating: Number(row.rating) || 5.0,
+        totalReviews: row.total_reviews || 0,
+        totalSales: row.total_sales || 0,
+        joinedDate: new Date(row.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
+        wishlist: [],
+        status: row.status || 'active',
+      }));
+    }
+
+    // Fallback to safe non-PII columns if audit migration isn't applied yet
+    const { data } = await supabase
+      .from('profiles')
+      .select(
+        'id, full_name, store_name, role, is_verified, verification_badge, rating, total_reviews, total_sales, status, created_at'
+      )
+      .order('created_at', { ascending: false });
+
+    if (!data) return MarketplaceStore.getAllUsers();
+
+    return data.map((row: any) => ({
+      uid: row.id,
+      email: '',
+      name: row.full_name || 'Member',
+      storeName: row.store_name || 'Gaming Store Member',
+      phone: '',
+      role: row.role || 'user',
+      verified: Boolean(row.is_verified),
+      verificationBadge: Boolean(row.verification_badge),
+      rating: Number(row.rating) || 5.0,
+      totalReviews: row.total_reviews || 0,
+      totalSales: row.total_sales || 0,
+      joinedDate: new Date(row.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
+      wishlist: [],
+      status: row.status || 'active',
+    }));
+  }
+
+  /**
+   * Admin: Update user verification badge or account status in Supabase
+   */
+  static async updateUserModeration(
+    userId: string,
+    email: string,
+    updates: { verificationBadge?: boolean; status?: 'active' | 'suspended' | 'banned' }
+  ): Promise<void> {
+    const supabase = getSupabase();
+    if (supabase) {
+      const payload: Record<string, any> = { updated_at: new Date().toISOString() };
+      if (updates.verificationBadge !== undefined) {
+        payload.verification_badge = updates.verificationBadge;
+        payload.is_verified = updates.verificationBadge;
+      }
+      if (updates.status !== undefined) {
+        payload.status = updates.status;
+      }
+      const { error } = await supabase.from('profiles').update(payload).eq('id', userId);
+      if (error) {
+        throw new Error(error.message || 'Admin permission required to moderate user accounts.');
+      }
+      return;
+    }
+
+    if (updates.verificationBadge !== undefined) {
+      MarketplaceStore.toggleUserVerification(email, updates.verificationBadge);
+    }
+    if (updates.status !== undefined) {
+      MarketplaceStore.setUserStatus(email, updates.status);
+    }
+  }
+
+  /**
+   * Admin: Fetch orders from Supabase public.orders
+   */
+  static async getAdminOrders(fallbackEmail: string): Promise<Order[]> {
+    const supabase = getSupabase();
+    if (!supabase) {
+      return MarketplaceStore.getOrders(fallbackEmail);
+    }
+
+    const { data, error } = await supabase
+      .from('orders')
+      .select(`
+        *,
+        listing:listing_id (title, game_id),
+        seller:seller_id (store_name, full_name)
+      `)
+      .order('created_at', { ascending: false });
+
+    if (error || !data) {
+      return MarketplaceStore.getOrders(fallbackEmail);
+    }
+
+    return data.map((row: any) => ({
+      id: row.order_reference || row.id,
+      listingId: row.listing_id,
+      accountTitle: row.listing?.title || 'Gaming Account',
+      game: (row.listing?.game_id || 'bgmi') as GameType,
+      price: Number(row.price) || 0,
+      customerName: row.customer_name || 'Buyer',
+      customerEmail: row.customer_email || '',
+      customerPhone: row.customer_phone || '',
+      customerInGameIgn: row.in_game_ign || '',
+      paymentMethod: row.payment_method,
+      paymentStatus: row.payment_status,
+      orderStatus: row.order_status,
+      transactionId: row.transaction_id,
+      notes: row.notes || '',
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      sellerId: row.seller_id,
+      sellerEmail: '',
+      sellerName: row.seller?.store_name || row.seller?.full_name || 'Verified Seller',
+    }));
+  }
+
+  /**
+   * Admin: Update order escrow status in Supabase
+   */
+  static async updateOrderStatus(
+    orderIdOrRef: string,
+    orderStatus: Order['orderStatus'],
+    paymentStatus?: Order['paymentStatus']
+  ): Promise<void> {
+    const supabase = getSupabase();
+    if (supabase) {
+      const payload: Record<string, any> = {
+        order_status: orderStatus,
+        updated_at: new Date().toISOString(),
+      };
+      if (paymentStatus) payload.payment_status = paymentStatus;
+
+      const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const column = uuidRegex.test(orderIdOrRef) ? 'id' : 'order_reference';
+      const { error } = await supabase.from('orders').update(payload).eq(column, orderIdOrRef);
+      if (error) {
+        throw new Error(error.message || 'Admin permission required to update order status.');
+      }
+      return;
+    }
+    MarketplaceStore.updateOrderStatus(orderIdOrRef, orderStatus, paymentStatus);
   }
 
   /**
@@ -426,8 +782,9 @@ export class SupabaseMarketplaceService {
     const supabase = getSupabase();
     if (!supabase) return () => {};
 
+    const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const channel = supabase
-      .channel(`chat_${conversationId}`)
+      .channel(`chat_${conversationId}_${suffix}`)
       .on(
         'postgres_changes',
         {
@@ -441,6 +798,7 @@ export class SupabaseMarketplaceService {
           onNewMessage({
             id: row.id,
             conversationId: row.conversation_id,
+            senderId: row.sender_id,
             senderEmail: '',
             senderName: 'Gamer',
             text: row.message_text,

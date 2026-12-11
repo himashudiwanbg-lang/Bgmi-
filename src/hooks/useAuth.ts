@@ -11,6 +11,13 @@ export function useAuth() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isConfigured, setIsConfigured] = useState<boolean>(() => isSupabaseConfigured());
+  const [passwordRecoveryRequested, setPasswordRecoveryRequested] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.location.hash.includes('reset-password') ||
+      window.location.hash.includes('type=recovery')
+    );
+  });
 
   // Refresh profile from Supabase or local store
   const refreshProfile = useCallback(async () => {
@@ -64,9 +71,12 @@ export function useAuth() {
 
     init();
 
-    // Subscribe to auth state changes (login, logout, token refresh)
-    const unsubscribe = SupabaseAuthService.onAuthStateChange(async (updatedProfile) => {
+    // Subscribe to auth state changes (login, logout, token refresh, password recovery)
+    const unsubscribe = SupabaseAuthService.onAuthStateChange(async (updatedProfile, event) => {
       if (mounted) {
+        if (event === 'PASSWORD_RECOVERY') {
+          setPasswordRecoveryRequested(true);
+        }
         setUser(updatedProfile);
         const currentSession = await SupabaseAuthService.getSession();
         setSession(currentSession);
@@ -168,12 +178,18 @@ export function useAuth() {
     }
   };
 
-  // Role Checks
+  // Role Checks (when Supabase is live, strictly check DB role rather than client email)
   const isAdmin = Boolean(
-    user && (user.role === 'admin' || user.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase())
+    user &&
+      (user.role === 'admin' ||
+        (!isConfigured && user.email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase()))
   );
   const isSeller = Boolean(user && (user.role === 'seller' || isAdmin));
   const isBuyer = Boolean(user);
+
+  const clearPasswordRecovery = useCallback(() => {
+    setPasswordRecoveryRequested(false);
+  }, []);
 
   return {
     user,
@@ -181,6 +197,8 @@ export function useAuth() {
     loading,
     error,
     isConfigured,
+    passwordRecoveryRequested,
+    clearPasswordRecovery,
     login,
     register,
     loginWithGoogle,

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { GamingListing, Order, PaymentMethod } from '../types/marketplace.ts';
-import { MarketplaceStore } from '../services/marketplaceStore.ts';
+import { SupabaseMarketplaceService } from '../services/supabaseMarketplace.ts';
 import {
   X,
   ShieldCheck,
@@ -31,8 +31,6 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   onClose,
   onOrderSuccess,
 }) => {
-  if (!account) return null;
-
   // Form State
   const [customerName, setCustomerName] = useState('');
   const [customerEmail, setCustomerEmail] = useState('');
@@ -51,6 +49,8 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
   const [copiedOrderId, setCopiedOrderId] = useState(false);
+
+  if (!account) return null;
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,7 +84,7 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
       const txnNumber = Math.floor(1000000000 + Math.random() * 9000000000);
       const transactionId = `${txnPrefix}-TXN-${txnNumber}`;
 
-      const created = await MarketplaceStore.createOrder({
+      const created = await SupabaseMarketplaceService.createOrder({
         listingId: account.id,
         accountTitle: account.title,
         game: account.game || 'bgmi',
@@ -94,20 +94,19 @@ export const CheckoutModal: React.FC<CheckoutModalProps> = ({
         customerPhone: customerPhone.trim(),
         customerInGameIgn: customerBgmiIgn.trim() || 'Player_IGN',
         paymentMethod,
-        paymentStatus: 'paid',
-        orderStatus: 'payment_confirmed',
+        paymentStatus: 'pending',
+        orderStatus: 'verification_pending',
         transactionId,
-        notes: 'Payment confirmed via simulated gateway. Escrow agent assigned for credentials handover.',
-        sellerId: account.sellerId || 'seller-admin',
-        sellerEmail: account.sellerEmail || 'himashudiwanbg@gmail.com',
+        notes: 'Escrow order submitted. Verification & account handover in progress.',
+        sellerId: account.sellerId,
+        sellerEmail: '',
         sellerName: account.sellerName || 'Verified Store',
       });
 
       setConfirmedOrder(created);
       onOrderSuccess(created);
-    } catch (err) {
-      console.error('Checkout error:', err);
-      setErrorMsg('Could not process order. Please try again.');
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'Could not process order. Please sign in and try again.');
     } finally {
       setIsSubmitting(false);
     }

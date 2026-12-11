@@ -288,7 +288,7 @@ export interface Database {
           id: string;
           listing_id: string;
           image_url: string;
-          storage_path: string | null;
+          is_primary: boolean;
           display_order: number;
           created_at: string;
         };
@@ -296,7 +296,7 @@ export interface Database {
           id?: string;
           listing_id: string;
           image_url: string;
-          storage_path?: string | null;
+          is_primary?: boolean;
           display_order?: number;
           created_at?: string;
         };
@@ -304,7 +304,7 @@ export interface Database {
           id?: string;
           listing_id?: string;
           image_url?: string;
-          storage_path?: string | null;
+          is_primary?: boolean;
           display_order?: number;
           created_at?: string;
         };
@@ -332,42 +332,45 @@ export interface Database {
       conversations: {
         Row: {
           id: string;
-          listing_id: string;
+          listing_id: string | null;
           buyer_id: string;
           seller_id: string;
           last_message: string | null;
           last_message_at: string;
-          buyer_unread_count: number;
-          seller_unread_count: number;
-          status: 'active' | 'blocked' | 'archived';
+          buyer_unread: number;
+          seller_unread: number;
+          status: 'active' | 'blocked' | 'reported';
           blocked_by: string | null;
           created_at: string;
+          updated_at: string;
         };
         Insert: {
           id?: string;
-          listing_id: string;
+          listing_id?: string | null;
           buyer_id: string;
           seller_id: string;
           last_message?: string | null;
           last_message_at?: string;
-          buyer_unread_count?: number;
-          seller_unread_count?: number;
-          status?: 'active' | 'blocked' | 'archived';
+          buyer_unread?: number;
+          seller_unread?: number;
+          status?: 'active' | 'blocked' | 'reported';
           blocked_by?: string | null;
           created_at?: string;
+          updated_at?: string;
         };
         Update: {
           id?: string;
-          listing_id?: string;
+          listing_id?: string | null;
           buyer_id?: string;
           seller_id?: string;
           last_message?: string | null;
           last_message_at?: string;
-          buyer_unread_count?: number;
-          seller_unread_count?: number;
-          status?: 'active' | 'blocked' | 'archived';
+          buyer_unread?: number;
+          seller_unread?: number;
+          status?: 'active' | 'blocked' | 'reported';
           blocked_by?: string | null;
           created_at?: string;
+          updated_at?: string;
         };
       };
       offers: {
@@ -376,8 +379,9 @@ export interface Database {
           listing_id: string;
           buyer_id: string;
           seller_id: string;
-          offer_price: number;
-          status: 'pending' | 'accepted' | 'rejected' | 'withdrawn' | 'expired';
+          offered_price: number;
+          counter_price: number | null;
+          status: 'pending' | 'accepted' | 'declined' | 'countered' | 'withdrawn';
           message: string | null;
           created_at: string;
           updated_at: string;
@@ -387,8 +391,9 @@ export interface Database {
           listing_id: string;
           buyer_id: string;
           seller_id: string;
-          offer_price: number;
-          status?: 'pending' | 'accepted' | 'rejected' | 'withdrawn' | 'expired';
+          offered_price: number;
+          counter_price?: number | null;
+          status?: 'pending' | 'accepted' | 'declined' | 'countered' | 'withdrawn';
           message?: string | null;
           created_at?: string;
           updated_at?: string;
@@ -398,8 +403,9 @@ export interface Database {
           listing_id?: string;
           buyer_id?: string;
           seller_id?: string;
-          offer_price?: number;
-          status?: 'pending' | 'accepted' | 'rejected' | 'withdrawn' | 'expired';
+          offered_price?: number;
+          counter_price?: number | null;
+          status?: 'pending' | 'accepted' | 'declined' | 'countered' | 'withdrawn';
           message?: string | null;
           created_at?: string;
           updated_at?: string;
@@ -410,7 +416,6 @@ export interface Database {
           id: string;
           offer_id: string;
           actor_id: string;
-          actor_role: 'buyer' | 'seller' | 'admin';
           previous_status: string | null;
           new_status: string;
           note: string | null;
@@ -420,7 +425,6 @@ export interface Database {
           id?: string;
           offer_id: string;
           actor_id: string;
-          actor_role: 'buyer' | 'seller' | 'admin';
           previous_status?: string | null;
           new_status: string;
           note?: string | null;
@@ -430,7 +434,6 @@ export interface Database {
           id?: string;
           offer_id?: string;
           actor_id?: string;
-          actor_role?: 'buyer' | 'seller' | 'admin';
           previous_status?: string | null;
           new_status?: string;
           note?: string | null;
@@ -443,8 +446,8 @@ export interface Database {
           user_id: string;
           title: string;
           message: string;
-          type: 'offer' | 'message' | 'order' | 'listing' | 'system';
-          link_url: string | null;
+          type: string;
+          link: string | null;
           is_read: boolean;
           created_at: string;
         };
@@ -453,8 +456,8 @@ export interface Database {
           user_id: string;
           title: string;
           message: string;
-          type?: 'offer' | 'message' | 'order' | 'listing' | 'system';
-          link_url?: string | null;
+          type?: string;
+          link?: string | null;
           is_read?: boolean;
           created_at?: string;
         };
@@ -463,8 +466,8 @@ export interface Database {
           user_id?: string;
           title?: string;
           message?: string;
-          type?: 'offer' | 'message' | 'order' | 'listing' | 'system';
-          link_url?: string | null;
+          type?: string;
+          link?: string | null;
           is_read?: boolean;
           created_at?: string;
         };
@@ -478,8 +481,7 @@ export interface Database {
           seller_id: string;
           rating: number;
           comment: string;
-          game_bought: string | null;
-          is_verified_purchase: boolean;
+          verified_purchase: boolean;
           created_at: string;
         };
         Insert: {
@@ -490,8 +492,7 @@ export interface Database {
           seller_id: string;
           rating: number;
           comment: string;
-          game_bought?: string | null;
-          is_verified_purchase?: boolean;
+          verified_purchase?: boolean;
           created_at?: string;
         };
         Update: {
@@ -502,8 +503,7 @@ export interface Database {
           seller_id?: string;
           rating?: number;
           comment?: string;
-          game_bought?: string | null;
-          is_verified_purchase?: boolean;
+          verified_purchase?: boolean;
           created_at?: string;
         };
       };
@@ -512,21 +512,18 @@ export interface Database {
           id: string;
           blocker_id: string;
           blocked_id: string;
-          reason: string | null;
           created_at: string;
         };
         Insert: {
           id?: string;
           blocker_id: string;
           blocked_id: string;
-          reason?: string | null;
           created_at?: string;
         };
         Update: {
           id?: string;
           blocker_id?: string;
           blocked_id?: string;
-          reason?: string | null;
           created_at?: string;
         };
       };
@@ -536,10 +533,9 @@ export interface Database {
           reporter_id: string;
           reported_user_id: string;
           conversation_id: string | null;
-          listing_id: string | null;
           reason: string;
           details: string | null;
-          status: 'pending_review' | 'reviewed' | 'action_taken' | 'dismissed';
+          status: 'pending' | 'reviewed' | 'action_taken' | 'dismissed';
           created_at: string;
         };
         Insert: {
@@ -547,10 +543,9 @@ export interface Database {
           reporter_id: string;
           reported_user_id: string;
           conversation_id?: string | null;
-          listing_id?: string | null;
           reason: string;
           details?: string | null;
-          status?: 'pending_review' | 'reviewed' | 'action_taken' | 'dismissed';
+          status?: 'pending' | 'reviewed' | 'action_taken' | 'dismissed';
           created_at?: string;
         };
         Update: {
@@ -558,10 +553,9 @@ export interface Database {
           reporter_id?: string;
           reported_user_id?: string;
           conversation_id?: string | null;
-          listing_id?: string | null;
           reason?: string;
           details?: string | null;
-          status?: 'pending_review' | 'reviewed' | 'action_taken' | 'dismissed';
+          status?: 'pending' | 'reviewed' | 'action_taken' | 'dismissed';
           created_at?: string;
         };
       };

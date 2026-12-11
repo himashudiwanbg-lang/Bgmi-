@@ -115,7 +115,10 @@ export class SupabaseStorageService {
     }
 
     const { data: sessionData } = await supabase.auth.getSession();
-    const folderOwner = sessionData.session?.user?.id || safeUserId;
+    const folderOwner = sessionData.session?.user?.id;
+    if (!folderOwner) {
+      throw new Error('Please sign in with your Supabase account before uploading listing screenshots.');
+    }
     const path = `${folderOwner}/${Date.now()}_${sanitizedName}`;
 
     const { data, error } = await supabase.storage
@@ -141,23 +144,30 @@ export class SupabaseStorageService {
   }
 
   /**
-   * Upload user avatar to 'profile-images' bucket
+   * Upload user avatar to 'profile-images' bucket inside authenticated user folder
    */
   static async uploadProfileAvatar(file: File, userId: string): Promise<UploadResult> {
     await this.validateFile(file, ALLOWED_IMAGE_MIMES, ALLOWED_IMAGE_EXTS, 2 * 1024 * 1024, true);
 
+    const safeUserId = (userId || 'anonymous').replace(/[^a-zA-Z0-9_-]/g, '');
     const supabase = getSupabase();
     if (!supabase) {
       const localUrl = URL.createObjectURL(file);
       return {
         url: localUrl,
-        path: `mock/${userId}/${file.name}`,
+        path: `mock/${safeUserId}/${file.name.replace(/[^a-zA-Z0-9._-]/g, '_')}`,
         isMock: true,
       };
     }
 
-    const ext = file.name.split('.').pop()?.toLowerCase() || 'jpg';
-    const path = `${userId}/avatar.${ext}`;
+    const { data: sessionData } = await supabase.auth.getSession();
+    const folderOwner = sessionData.session?.user?.id;
+    if (!folderOwner) {
+      throw new Error('Please sign in with your Supabase account before uploading a profile avatar.');
+    }
+
+    const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const path = `${folderOwner}/avatar.${ext}`;
 
     const { data, error } = await supabase.storage
       .from('profile-images')
@@ -180,22 +190,30 @@ export class SupabaseStorageService {
   }
 
   /**
-   * Upload private verification document to 'verification-documents' bucket
+   * Upload private verification document to 'verification-documents' bucket inside authenticated user folder
    */
   static async uploadVerificationDocument(file: File, userId: string): Promise<UploadResult> {
     await this.validateFile(file, ALLOWED_DOC_MIMES, ALLOWED_DOC_EXTS, MAX_DOC_SIZE_BYTES);
+
+    const safeUserId = (userId || 'anonymous').replace(/[^a-zA-Z0-9_-]/g, '');
+    const sanitizedName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
 
     const supabase = getSupabase();
     if (!supabase) {
       return {
         url: 'private://verification-docs/preview-only',
-        path: `mock/${userId}/${file.name}`,
+        path: `mock/${safeUserId}/${sanitizedName}`,
         isMock: true,
       };
     }
 
-    const sanitizedName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
-    const path = `${userId}/${Date.now()}_${sanitizedName}`;
+    const { data: sessionData } = await supabase.auth.getSession();
+    const folderOwner = sessionData.session?.user?.id;
+    if (!folderOwner) {
+      throw new Error('Please sign in with your Supabase account before uploading verification documents.');
+    }
+
+    const path = `${folderOwner}/${Date.now()}_${sanitizedName}`;
 
     const { data, error } = await supabase.storage
       .from('verification-documents')

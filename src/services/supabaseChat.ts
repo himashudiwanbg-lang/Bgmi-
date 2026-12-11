@@ -575,8 +575,9 @@ export class SupabaseChatService {
       return () => {};
     }
 
+    const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const channel = supabase
-      .channel(`realtime_messages_${conversation.id}`)
+      .channel(`realtime_messages_${conversation.id}_${suffix}`)
       .on(
         'postgres_changes',
         {
@@ -630,8 +631,9 @@ export class SupabaseChatService {
       return () => {};
     }
 
+    const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const channel = supabase
-      .channel(`realtime_conversations_${userId}`)
+      .channel(`realtime_conversations_${userId}_${suffix}`)
       .on(
         'postgres_changes',
         {

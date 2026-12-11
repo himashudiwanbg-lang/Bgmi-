@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { GameType, ScamReport, UserAccountProfile } from '../types/marketplace.ts';
-import { MarketplaceStore } from '../services/marketplaceStore.ts';
+import { SupabaseMarketplaceService } from '../services/supabaseMarketplace.ts';
 import {
   AlertTriangle,
   ShieldAlert,
@@ -30,12 +30,16 @@ export const ScammerWallPage: React.FC<ScammerWallPageProps> = ({
   onNavigatePage,
   onNotification,
 }) => {
-  const [reports, setReports] = useState<ScamReport[]>(MarketplaceStore.getAllScamReports());
+  const [reports, setReports] = useState<ScamReport[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedGame, setSelectedGame] = useState<GameType | 'all'>('all');
   const [activeTab, setActiveTab] = useState<'verified' | 'all'>('verified');
   const [isSubmitModalOpen, setIsSubmitModalOpen] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  useEffect(() => {
+    SupabaseMarketplaceService.getScamReports().then(setReports).catch(() => {});
+  }, []);
 
   // Form State for new scam report
   const [formData, setFormData] = useState({
@@ -49,6 +53,7 @@ export const ScammerWallPage: React.FC<ScammerWallPageProps> = ({
     reporterEmail: currentUser.email || '',
   });
   const [formSuccess, setFormSuccess] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   // Filtered reports
   const filteredReports = reports.filter((r) => {
@@ -77,44 +82,69 @@ export const ScammerWallPage: React.FC<ScammerWallPageProps> = ({
     setTimeout(() => setCopiedId(null), 2500);
   };
 
-  const handleSubmitReport = (e: React.FormEvent) => {
+  const handleSubmitReport = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.reportedUsername || !formData.reportedContact || !formData.description) {
-      alert('Please fill out all required fields');
+    setFormError(null);
+    if (!formData.reportedUsername.trim() || !formData.reportedContact.trim() || !formData.description.trim()) {
+      const msg = 'Please fill out all required fields.';
+      setFormError(msg);
+      if (onNotification) onNotification(msg);
       return;
     }
 
-    const newReport = MarketplaceStore.submitScamReport({
-      reportedUsername: formData.reportedUsername,
-      reportedContact: formData.reportedContact,
-      game: formData.game,
-      description: formData.description,
-      evidenceDetails: formData.evidenceDetails || 'Proof details submitted via community fraud desk',
-      screenshotUrls: formData.screenshotUrl ? [formData.screenshotUrl] : [],
-      reporterEmail: formData.reporterEmail || currentUser.email,
-      reporterName: formData.reporterName || currentUser.name,
-    });
-
-    setReports(MarketplaceStore.getAllScamReports());
-    setFormSuccess(true);
-    if (onNotification) {
-      onNotification('Scam report submitted successfully! Our fraud moderation team will review evidence.');
+    let safeScreenshotUrls: string[] = [];
+    if (formData.screenshotUrl.trim()) {
+      try {
+        const parsed = new URL(formData.screenshotUrl.trim());
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          setFormError('Screenshot proof link must start with https:// or http://.');
+          return;
+        }
+        safeScreenshotUrls = [formData.screenshotUrl.trim()];
+      } catch {
+        setFormError('Please enter a valid https:// screenshot link or leave it blank.');
+        return;
+      }
     }
 
-    setTimeout(() => {
-      setFormSuccess(false);
-      setIsSubmitModalOpen(false);
-      setFormData({
-        reportedUsername: '',
-        reportedContact: '',
-        game: 'bgmi',
-        description: '',
-        evidenceDetails: '',
-        screenshotUrl: '',
-        reporterName: currentUser.name || '',
-        reporterEmail: currentUser.email || '',
+    try {
+      await SupabaseMarketplaceService.submitScamReport({
+        reportedUsername: formData.reportedUsername.trim(),
+        reportedContact: formData.reportedContact.trim(),
+        game: formData.game,
+        description: formData.description.trim(),
+        evidenceDetails: formData.evidenceDetails.trim() || 'Proof details submitted via community fraud desk',
+        screenshotUrls: safeScreenshotUrls,
+        reporterEmail: formData.reporterEmail || currentUser.email,
+        reporterName: formData.reporterName || currentUser.name,
       });
-    }, 2000);
+
+      const refreshed = await SupabaseMarketplaceService.getScamReports();
+      setReports(refreshed);
+      setFormSuccess(true);
+      if (onNotification) {
+        onNotification('Scam report submitted successfully! Our fraud moderation team will review evidence.');
+      }
+
+      setTimeout(() => {
+        setFormSuccess(false);
+        setIsSubmitModalOpen(false);
+        setFormData({
+          reportedUsername: '',
+          reportedContact: '',
+          game: 'bgmi',
+          description: '',
+          evidenceDetails: '',
+          screenshotUrl: '',
+          reporterName: currentUser.name || '',
+          reporterEmail: currentUser.email || '',
+        });
+      }, 2000);
+    } catch (err: any) {
+      const msg = err?.message || 'Unable to submit scam report.';
+      setFormError(msg);
+      if (onNotification) onNotification(msg);
+    }
   };
 
   const gameLabels: Record<GameType, string> = {
@@ -477,6 +507,12 @@ export const ScammerWallPage: React.FC<ScammerWallPageProps> = ({
               </div>
             ) : (
               <form onSubmit={handleSubmitReport} className="space-y-4">
+                {formError && (
+                  <div className="rounded-xl border border-rose-500/40 bg-rose-950/50 px-3.5 py-2.5 text-xs text-rose-200 flex items-center gap-2">
+                    <AlertTriangle className="h-4 w-4 text-rose-400 shrink-0" />
+                    <span>{formError}</span>
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-bold text-slate-300 mb-1">

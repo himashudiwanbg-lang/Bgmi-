@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   X,
   Mail,
@@ -18,8 +18,10 @@ import {
 import { SupabaseAuthService } from '../services/supabaseAuth.ts';
 import {
   getSupabaseCredentials,
+  getSupabaseConnectionError,
   saveManualSupabaseCredentials,
   clearManualSupabaseCredentials,
+  testSupabaseConnection,
   isSupabaseConfigured,
 } from '../lib/supabase.ts';
 import { SUPER_ADMIN_EMAIL, MarketplaceStore } from '../services/marketplaceStore.ts';
@@ -28,17 +30,17 @@ interface SupabaseAuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: (email: string) => void;
+  initialTab?: 'signin' | 'signup' | 'forgot' | 'reset' | 'config';
 }
 
 export const SupabaseAuthModal: React.FC<SupabaseAuthModalProps> = ({
   isOpen,
   onClose,
   onSuccess,
+  initialTab = 'signin',
 }) => {
-  if (!isOpen) return null;
-
   // Tabs: 'signin' | 'signup' | 'forgot' | 'reset' | 'config'
-  const [activeTab, setActiveTab] = useState<'signin' | 'signup' | 'forgot' | 'reset' | 'config'>('signin');
+  const [activeTab, setActiveTab] = useState<'signin' | 'signup' | 'forgot' | 'reset' | 'config'>(initialTab);
 
   // Form Fields
   const [email, setEmail] = useState('');
@@ -48,6 +50,7 @@ export const SupabaseAuthModal: React.FC<SupabaseAuthModalProps> = ({
   const [storeName, setStoreName] = useState('');
   const [phone, setPhone] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
 
   // Manual Supabase Config Fields
   const creds = getSupabaseCredentials();
@@ -59,6 +62,23 @@ export const SupabaseAuthModal: React.FC<SupabaseAuthModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setErrorMsg(null);
+      setSuccessMsg(null);
+      if (
+        typeof window !== 'undefined' &&
+        (window.location.hash.includes('reset-password') || window.location.hash.includes('type=recovery'))
+      ) {
+        setActiveTab('reset');
+      } else {
+        setActiveTab(initialTab);
+      }
+    }
+  }, [isOpen, initialTab]);
+
+  if (!isOpen) return null;
 
   // Sign In Handler
   const handleSignIn = async (e: React.FormEvent) => {
@@ -108,16 +128,21 @@ export const SupabaseAuthModal: React.FC<SupabaseAuthModalProps> = ({
 
       if (res.isMock) {
         setSuccessMsg('Account registered in preview mode. Logging you in...');
-      } else {
+        setTimeout(() => {
+          onSuccess(email);
+          onClose();
+        }, 1000);
+      } else if ((res as any).requiresEmailVerification) {
         setSuccessMsg(
-          'Registration successful! Please check your email inbox if verification is enabled on your Supabase project.'
+          'Registration successful! Please click the verification link sent to your email inbox, then sign in.'
         );
+      } else {
+        setSuccessMsg('Registration successful! Your Gaming Store profile is ready.');
+        setTimeout(() => {
+          onSuccess(email);
+          onClose();
+        }, 1200);
       }
-
-      setTimeout(() => {
-        onSuccess(email);
-        onClose();
-      }, 1500);
     } catch (err: any) {
       setErrorMsg(err.message || 'Registration failed. Please try a different email.');
     } finally {
@@ -157,15 +182,27 @@ export const SupabaseAuthModal: React.FC<SupabaseAuthModalProps> = ({
   // Update Password Handler
   const handleUpdatePassword = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
     if (newPassword.length < 6) {
       setErrorMsg('New password must be at least 6 characters.');
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMsg('New passwords do not match.');
       return;
     }
 
     setLoading(true);
     try {
       await SupabaseAuthService.updatePassword(newPassword);
-      setSuccessMsg('Password updated successfully!');
+      setSuccessMsg('Password updated successfully! You can now sign in with your new password.');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      if (typeof window !== 'undefined' && window.location.hash.includes('reset-password')) {
+        window.history.replaceState(null, '', window.location.pathname);
+      }
       setTimeout(() => {
         setActiveTab('signin');
       }, 1500);
@@ -176,19 +213,36 @@ export const SupabaseAuthModal: React.FC<SupabaseAuthModalProps> = ({
     }
   };
 
-  // Save manual Supabase Credentials
-  const handleSaveConfig = (e: React.FormEvent) => {
+  // Save manual Supabase Credentials (with live reachability test & URL normalization)
+  const handleSaveConfig = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
     if (!manualUrl.trim() || !manualKey.trim()) {
-      setErrorMsg('Please enter both Supabase Project URL and Anon Key');
+      setErrorMsg('Please enter both Supabase Project URL and public Anon Key.');
       return;
     }
-    saveManualSupabaseCredentials(manualUrl, manualKey);
-    setConfigSavedToast(true);
-    setTimeout(() => {
-      setConfigSavedToast(false);
-      setActiveTab('signin');
-    }, 1500);
+
+    setLoading(true);
+    try {
+      const result = await testSupabaseConnection(manualUrl, manualKey);
+      if (!result.ok) {
+        setErrorMsg(result.message);
+        return;
+      }
+
+      setManualUrl(result.normalizedUrl);
+      saveManualSupabaseCredentials(result.normalizedUrl, manualKey);
+      setConfigSavedToast(true);
+      setSuccessMsg(result.message);
+      setTimeout(() => {
+        setConfigSavedToast(false);
+        setActiveTab('signin');
+      }, 1200);
+    } finally {
+      setLoading(false);
+    }
   };
 
   // Quick Switch for testing
@@ -525,6 +579,56 @@ export const SupabaseAuthModal: React.FC<SupabaseAuthModalProps> = ({
             </form>
           )}
 
+          {/* TAB 3B: SET NEW PASSWORD (RECOVERY COMPLETION) */}
+          {activeTab === 'reset' && (
+            <form onSubmit={handleUpdatePassword} className="space-y-4 text-xs">
+              <p className="text-slate-300 leading-relaxed">
+                Enter your new password below to complete your Supabase password recovery.
+              </p>
+
+              <div>
+                <label className="block font-bold text-slate-300 mb-1">New Password *</label>
+                <div className="relative">
+                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    placeholder="Minimum 6 characters"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="w-full rounded-xl border border-slate-800 bg-[#07090f] pl-10 pr-4 py-2.5 text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-300 mb-1">Confirm New Password *</label>
+                <div className="relative">
+                  <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    placeholder="Re-enter new password"
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    className="w-full rounded-xl border border-slate-800 bg-[#07090f] pl-10 pr-4 py-2.5 text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 py-3 font-bold text-black hover:bg-emerald-400 cursor-pointer disabled:opacity-50"
+              >
+                {loading ? <RefreshCw className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+                <span>Update Password</span>
+              </button>
+            </form>
+          )}
+
           {/* TAB 4: SETTINGS / SUPABASE CONFIG */}
           {activeTab === 'config' && (
             <div className="space-y-4 text-xs">
@@ -539,11 +643,16 @@ export const SupabaseAuthModal: React.FC<SupabaseAuthModalProps> = ({
                 <div className="text-[11px] text-slate-400 mt-1">
                   Status: {creds.isConfigured ? '🟢 Connected to Live Project' : '🟡 Standby / Local Preview'}
                 </div>
+                {getSupabaseConnectionError() && (
+                  <div className="mt-2 rounded-lg border border-amber-800/70 bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-200">
+                    {getSupabaseConnectionError()}
+                  </div>
+                )}
               </div>
 
               {configSavedToast && (
                 <div className="rounded-xl border border-emerald-900 bg-emerald-950/40 p-2.5 text-emerald-300">
-                  Supabase settings saved! Client re-initialized.
+                  Supabase settings verified and saved! Client connected.
                 </div>
               )}
 
@@ -575,9 +684,11 @@ export const SupabaseAuthModal: React.FC<SupabaseAuthModalProps> = ({
                 <div className="flex gap-2">
                   <button
                     type="submit"
-                    className="flex-1 rounded-xl bg-emerald-500 py-2.5 font-bold text-black hover:bg-emerald-400"
+                    disabled={loading}
+                    className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 font-bold text-black hover:bg-emerald-400 disabled:opacity-50"
                   >
-                    Save &amp; Connect Supabase
+                    {loading && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
+                    <span>{loading ? 'Testing Connection...' : 'Test & Connect Supabase'}</span>
                   </button>
                   <button
                     type="button"
@@ -595,28 +706,30 @@ export const SupabaseAuthModal: React.FC<SupabaseAuthModalProps> = ({
             </div>
           )}
 
-          {/* Quick Demo Switcher */}
-          <div className="border-t border-slate-800/80 pt-4">
-            <span className="text-[11px] font-bold text-slate-500 uppercase block mb-2">
-              Fast Interactive Test Switcher:
-            </span>
-            <div className="grid grid-cols-2 gap-2 text-[11px]">
-              <button
-                type="button"
-                onClick={() => handleQuickDemoLogin(SUPER_ADMIN_EMAIL, 'admin')}
-                className="rounded-lg border border-amber-500/40 bg-amber-950/20 px-2.5 py-1.5 text-amber-300 font-bold hover:bg-amber-950/40 text-left truncate cursor-pointer"
-              >
-                ⚡ Super Admin ({SUPER_ADMIN_EMAIL.split('@')[0]})
-              </button>
-              <button
-                type="button"
-                onClick={() => handleQuickDemoLogin('alpha.esports@gmail.com', 'seller')}
-                className="rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-slate-300 hover:text-white text-left truncate cursor-pointer"
-              >
-                🎮 Verified Seller (Alpha Esports)
-              </button>
+          {/* Quick Demo Switcher (Preview Mode Only — disabled when live Supabase is connected) */}
+          {!isSupabaseConfigured() && (
+            <div className="border-t border-slate-800/80 pt-4">
+              <span className="text-[11px] font-bold text-slate-500 uppercase block mb-2">
+                Preview Test Switcher (Connect Supabase in Settings for Live Auth):
+              </span>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => handleQuickDemoLogin(SUPER_ADMIN_EMAIL, 'admin')}
+                  className="rounded-lg border border-amber-500/40 bg-amber-950/20 px-2.5 py-1.5 text-amber-300 font-bold hover:bg-amber-950/40 text-left truncate cursor-pointer"
+                >
+                  ⚡ Super Admin ({SUPER_ADMIN_EMAIL.split('@')[0]})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleQuickDemoLogin('alpha.esports@gmail.com', 'seller')}
+                  className="rounded-lg border border-slate-800 bg-slate-900/60 px-2.5 py-1.5 text-slate-300 hover:text-white text-left truncate cursor-pointer"
+                >
+                  🎮 Verified Seller (Alpha Esports)
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

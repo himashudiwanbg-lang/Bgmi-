@@ -420,8 +420,9 @@ export class SupabaseDashboardService {
       return () => {};
     }
 
+    const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const channel = supabase
-      .channel(`realtime_notifications_${userId}`)
+      .channel(`realtime_notifications_${userId}_${suffix}`)
       .on(
         'postgres_changes',
         {

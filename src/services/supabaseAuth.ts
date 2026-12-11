@@ -24,6 +24,7 @@ export class SupabaseAuthService {
       email: email.trim(),
       password,
       options: {
+        emailRedirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
         data: {
           full_name: options?.fullName || email.split('@')[0],
           store_name: options?.storeName || `${email.split('@')[0].toUpperCase()} Gaming Store`,
@@ -36,7 +37,22 @@ export class SupabaseAuthService {
       throw error;
     }
 
-    return { user: data.user, session: data.session, error: null, isMock: false };
+    let profile: UserAccountProfile | null = null;
+    if (data.session?.user) {
+      profile = await this.getUserProfile(data.session.user.id, data.session.user.email || email.trim());
+      if (profile) {
+        MarketplaceStore.setCurrentUser(profile);
+      }
+    }
+
+    return {
+      user: data.user,
+      session: data.session,
+      profile,
+      requiresEmailVerification: !data.session,
+      error: null,
+      isMock: false,
+    };
   }
 
   /**
@@ -145,7 +161,8 @@ export class SupabaseAuthService {
   }
 
   /**
-   * Get Profile from public.profiles
+   * Get authenticated user's own profile from Supabase (via get_my_profile RPC
+   * with safe public-column fallback so private PII columns remain protected).
    */
   static async getUserProfile(userId: string, email: string): Promise<UserAccountProfile | null> {
     const supabase = getSupabase();
@@ -154,48 +171,60 @@ export class SupabaseAuthService {
     }
 
     try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single();
+      let row: any = null;
 
-      if (error || !data) {
-        // If profile row hasn't triggered yet, create fallback
-        const isSuper = email.toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase();
+      // Primary: SECURITY DEFINER RPC returns caller's own email/phone safely
+      const { data: rpcRows, error: rpcError } = await (supabase as any).rpc('get_my_profile');
+      if (!rpcError && Array.isArray(rpcRows) && rpcRows.length > 0) {
+        row = rpcRows[0];
+      } else {
+        // Fallback: query only safe non-PII columns if audit migration isn't applied yet
+        const { data } = await supabase
+          .from('profiles')
+          .select(
+            'id, full_name, store_name, avatar_url, role, is_verified, verification_badge, rating, total_reviews, total_sales, status, created_at'
+          )
+          .eq('id', userId)
+          .single();
+        row = data;
+      }
+
+      if (!row) {
+        // Least-privilege default role ('user') if DB trigger hasn't settled yet
         return {
           uid: userId,
           email,
           name: email.split('@')[0],
           storeName: `${email.split('@')[0].toUpperCase()} Gaming Store`,
           phone: '',
-          role: isSuper ? 'admin' : 'seller',
-          verified: isSuper,
-          verificationBadge: isSuper,
+          role: 'user',
+          verified: false,
+          verificationBadge: false,
           rating: 5.0,
           totalReviews: 0,
           totalSales: 0,
-          joinedDate: 'December 2026',
+          joinedDate: new Date().toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
           wishlist: [],
           status: 'active',
         };
       }
 
+      const resolvedEmail = row.email || email;
       return {
-        uid: data.id,
-        email: data.email,
-        name: data.full_name || data.email.split('@')[0],
-        storeName: data.store_name || `${data.email.split('@')[0].toUpperCase()} Gaming Store`,
-        phone: data.phone || '',
-        role: data.role as any,
-        verified: data.is_verified,
-        verificationBadge: data.verification_badge,
-        rating: Number(data.rating) || 5.0,
-        totalReviews: data.total_reviews || 0,
-        totalSales: data.total_sales || 0,
-        joinedDate: new Date(data.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
+        uid: row.id,
+        email: resolvedEmail,
+        name: row.full_name || resolvedEmail.split('@')[0],
+        storeName: row.store_name || `${resolvedEmail.split('@')[0].toUpperCase()} Gaming Store`,
+        phone: row.phone || '',
+        role: (row.role || 'user') as UserAccountProfile['role'],
+        verified: Boolean(row.is_verified),
+        verificationBadge: Boolean(row.verification_badge),
+        rating: Number(row.rating) || 5.0,
+        totalReviews: row.total_reviews || 0,
+        totalSales: row.total_sales || 0,
+        joinedDate: new Date(row.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' }),
         wishlist: [],
-        status: data.status as any,
+        status: (row.status || 'active') as UserAccountProfile['status'],
       };
     } catch {
       return null;
@@ -203,21 +232,23 @@ export class SupabaseAuthService {
   }
 
   /**
-   * Listen to Auth state changes
+   * Listen to Auth state changes (including PASSWORD_RECOVERY events)
    */
-  static onAuthStateChange(callback: (user: UserAccountProfile | null) => void) {
+  static onAuthStateChange(
+    callback: (user: UserAccountProfile | null, event?: string) => void
+  ) {
     const supabase = getSupabase();
     if (!supabase) return () => {};
 
     const { data } = supabase.auth.onAuthStateChange(async (event, session) => {
       if (session?.user) {
-        const profile = await this.getUserProfile(session.user.id, session.user.email!);
+        const profile = await this.getUserProfile(session.user.id, session.user.email || '');
         if (profile) {
           MarketplaceStore.setCurrentUser(profile);
-          callback(profile);
+          callback(profile, event);
         }
       } else {
-        callback(null);
+        callback(null, event);
       }
     });
 

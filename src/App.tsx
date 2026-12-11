@@ -7,9 +7,7 @@ import {
   GameType,
   UserAccountProfile,
 } from './types/marketplace.ts';
-import { MarketplaceStore, SUPER_ADMIN_EMAIL } from './services/marketplaceStore.ts';
-import { testConnection, auth, googleProvider } from './services/firebase.ts';
-import { signInWithPopup } from 'firebase/auth';
+import { MarketplaceStore } from './services/marketplaceStore.ts';
 
 // Navigation & Layout Components
 import { Navbar } from './components/Navbar.tsx';
@@ -62,6 +60,8 @@ export default function App() {
     user: authUser,
     logout: supabaseLogout,
     refreshProfile,
+    passwordRecoveryRequested,
+    clearPasswordRecovery,
   } = useAuth();
 
   // Global Marketplace State
@@ -91,8 +91,17 @@ export default function App() {
   const [isTrackOrderOpen, setIsTrackOrderOpen] = useState(false);
   const [trackingOrderId, setTrackingOrderId] = useState('');
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authModalInitialTab, setAuthModalInitialTab] = useState<'signin' | 'signup' | 'forgot' | 'reset' | 'config'>('signin');
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [unreadNotificationCount, setUnreadNotificationCount] = useState(0);
+
+  // Auto-open password reset tab when user arrives from Supabase recovery link
+  useEffect(() => {
+    if (passwordRecoveryRequested) {
+      setAuthModalInitialTab('reset');
+      setIsAuthModalOpen(true);
+    }
+  }, [passwordRecoveryRequested]);
 
 
   // Notification Toast Banner
@@ -132,7 +141,6 @@ export default function App() {
   // Load initial data from Supabase PostgreSQL (with cache fallback)
   const loadData = async () => {
     try {
-      await testConnection();
       await MarketplaceStore.initializeDatabase();
       const [allListings, allReviews, savedWishlist] = await Promise.all([
         SupabaseMarketplaceService.getListings(),
@@ -425,17 +433,6 @@ export default function App() {
     showNotification(`Logged in as: ${logged.email} (${logged.storeName})`);
   };
 
-  const handleGoogleSignIn = async () => {
-    try {
-      const res = await signInWithPopup(auth, googleProvider);
-      if (res.user && res.user.email) {
-        handleLoginAs(res.user.email);
-      }
-    } catch {
-      showNotification('Google sign-in popup closed or cancelled.');
-    }
-  };
-
   const handleLogout = async () => {
     try {
       await supabaseLogout();
@@ -466,9 +463,13 @@ export default function App() {
   // Wishlist toggle (persists to Supabase public.wishlists when connected)
   const handleToggleWishlist = async (listingId: string) => {
     const wasSaved = wishlistIds.includes(listingId);
-    const updatedWishlist = await SupabaseMarketplaceService.toggleWishlist(listingId, wishlistIds);
-    setWishlistIds(updatedWishlist);
-    showNotification(wasSaved ? 'Removed account from your wishlist' : 'Saved account to your wishlist');
+    try {
+      const updatedWishlist = await SupabaseMarketplaceService.toggleWishlist(listingId, wishlistIds);
+      setWishlistIds(updatedWishlist);
+      showNotification(wasSaved ? 'Removed account from your wishlist' : 'Saved account to your wishlist');
+    } catch (err: any) {
+      showNotification(err?.message || 'Unable to update wishlist right now.');
+    }
   };
 
   // Shared Pagination Controls Renderer
@@ -986,10 +987,16 @@ export default function App() {
       {/* Supabase Authentication & Profile Modal */}
       <SupabaseAuthModal
         isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
+        initialTab={authModalInitialTab}
+        onClose={() => {
+          setIsAuthModalOpen(false);
+          setAuthModalInitialTab('signin');
+          clearPasswordRecovery();
+        }}
         onSuccess={(email) => {
           refreshProfile();
           loadData();
+          clearPasswordRecovery();
           showNotification(`Authenticated as ${email}`);
         }}
       />
