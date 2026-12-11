@@ -1,0 +1,6 @@
+{
+  "name": "BGMI Marketplace - Premium BGMI Account Store",
+  "description": "The premier verified marketplace for buying and selling BGMI accounts featuring Glacier M416, X-Suits, Mythic fashion, and high-tier competitive ranks.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
